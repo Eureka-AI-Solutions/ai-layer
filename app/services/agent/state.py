@@ -1,0 +1,43 @@
+"""Agent state - tracks the reasoning loop: what was tried, retrieved docs, confidence level, and iteration."""
+
+from dataclasses import dataclass, field
+from llama_index.core.schema import NodeWithScore
+
+
+@dataclass
+class AgentState:
+    """Mutable state carried through one agent execution."""
+
+    question: str
+    document_ids: list[str]
+    history: list[dict] = field(default_factory=list)
+
+    # Routing
+    route: str = ""
+    strategy: str = ""  # current retrieval strategy being tried
+
+    # Retrieved context
+    nodes: list[NodeWithScore] = field(default_factory=list)
+    web_results: list[dict] = field(default_factory=list)
+
+    # CRAG evaluation
+    crag_verdict: str = ""  # "correct", "ambiguous", "incorrect"
+    confidence: float = 0.0
+
+    # Loop control
+    iteration: int = 0
+    max_iterations: int = 3
+    strategies_tried: list[str] = field(default_factory=list)
+    reformulated_queries: list[str] = field(default_factory=list)
+
+    # Final output
+    citations: list[dict] = field(default_factory=list)
+
+    @property
+    def has_budget(self) -> bool:
+        return self.iteration < self.max_iterations
+
+    @property
+    def current_query(self) -> str:
+        """Return the latest reformulated query or the original."""
+        return self.reformulated_queries[-1] if self.reformulated_queries else self.question

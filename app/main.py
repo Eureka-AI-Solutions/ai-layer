@@ -1,69 +1,67 @@
-# main.py
+"""
+FastAPI application entry point for the AI Chat Service.
+"""
 import asyncio
 from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
-from app.ai.ai import ai_engine
-from app.api.api_client import api_client
-from app.consumer import start_consumer
-from app.documents import document_client
+from app.handlers.chat_message_handler import ChatMessageHandler
+from app.handlers.dispatcher import EventDispatcher
+from app.handlers.document_handler import DocumentHandler
+from consumer import MessageConsumer
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    print("Starting application...")
+    """Manage application lifecycle - startup and shutdown."""
 
-    print("Initializing API client...")
-    await api_client.initialize()
-
-    print("Initializing document client...")
-    document_client.initialize()
-
-    print("Initializing AI engine...")
-    await ai_engine.initialize()
-
-    print("Starting RabbitMQ consumer...")
-    consumer_task = asyncio.create_task(start_consumer())
-
-    print("Application ready")
+    print("[1/1] Starting RabbitMQ consumer...")
+    document_handler = DocumentHandler()
+    chat_message_handler = ChatMessageHandler(
+        index=document_handler.index,
+        vector_store=document_handler.vector_store,
+        knowledge_graph=document_handler.knowledge_graph,
+    )
+    dispatcher = EventDispatcher(handlers=[
+        document_handler,
+        chat_message_handler
+    ])
+    consumer_task = asyncio.create_task(MessageConsumer(dispatcher).start())
 
     yield
 
-    print("Shutting down application...")
-
+    # Shutdown
     consumer_task.cancel()
     try:
         await consumer_task
     except asyncio.CancelledError:
-        print("Consumer task cancelled")
-
-    await ai_engine.shutdown()
-
-    print("Application stopped")
-
+        print("Consumer stopped")
 
 app = FastAPI(
     title="AI Chat Service",
-    description="LangGraph-powered chat service with RAG",
-    version="1.0.0",
+    description="RAG chat service for document analysis",
+    version="2.0.0",
     lifespan=lifespan
 )
 
+
 @app.get("/health")
 async def health_check():
+    """Health check endpoint."""
     return {
         "status": "healthy",
-        "ai_engine": ai_engine is not None and ai_engine.graph is not None,
-        "document_client": document_client is not None
     }
 
 
 @app.get("/")
 async def root():
+    """Root endpoint with service info."""
     return {
         "service": "AI Chat Service",
+        "version": "2.0.0",
         "status": "running",
-        "version": "1.0.0"
+        "description": "RAG-powered document analysis and chat"
     }
 
 
