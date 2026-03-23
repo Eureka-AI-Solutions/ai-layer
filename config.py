@@ -3,11 +3,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-DB_HOST = os.getenv("DB_HOST")
-DB_USER = os.getenv("DB_USER")
-DB_PASS = os.getenv("DB_PASS")
-DB_NAME = os.getenv("DB_NAME")
-DB_PORT = os.getenv("DB_PORT")
+PSQL_DATABASE_URL = os.getenv("PSQL_DATABASE_URL")
+QDRANT_STORE_URL = os.getenv("QDRANT_STORE_URL")
 
 RABBITMQ_URL = os.getenv("RABBITMQ_URL", "")
 RABBITMQ_EXCHANGE = os.getenv("RABBITMQ_EXCHANGE", "")

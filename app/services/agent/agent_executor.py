@@ -3,7 +3,7 @@
 from typing import AsyncGenerator
 
 from llama_index.core import VectorStoreIndex
-from llama_index.vector_stores.postgres import PGVectorStore
+from qdrant_client import QdrantClient, AsyncQdrantClient
 
 from app.clients.api_client import APIClient
 from app.services.agent.state import AgentState
@@ -35,7 +35,8 @@ class AgentExecutor:
     def __init__(
         self,
         index: VectorStoreIndex,
-        vector_store: PGVectorStore,
+        vector_store: AsyncQdrantClient,
+        qdrant_client: QdrantClient,
         api_client: APIClient,
         knowledge_graph: KnowledgeGraph | None = None,
     ):
@@ -44,7 +45,7 @@ class AgentExecutor:
         self.generator = AnswerGenerator(llm=get_llm("generation"))
         self.has_graph = knowledge_graph is not None
 
-        self.searcher = DocumentSearcher(index=index, vector_store=vector_store)
+        self.searcher = DocumentSearcher(index=index, vector_store=vector_store, qdrant_client=qdrant_client)
         self.web_searcher = WebSearcher()
         self.tools = AgentTools(searcher=self.searcher, web_searcher=self.web_searcher, knowledge_graph=knowledge_graph)
         self.summarizer = MapReduceSummarizer()
@@ -56,6 +57,8 @@ class AgentExecutor:
         document_ids: list[str],
         user_id: str,
         history: list[dict] | None = None,
+        message_id: str | None = None,
+        session_id: str | None = None,
     ) -> tuple[AsyncGenerator[str, None] | None, list[dict]]:
         """Main entry point."""
 
@@ -65,27 +68,36 @@ class AgentExecutor:
             history=history or [],
         )
 
+        # Store for step reporting
+        self._msg_id = message_id
+        self._sess_id = session_id
+
         if not document_ids:
             print("> No document ids attached to the session, searching for user docs stored in the DB...")
+            await self._emit_step("Looking up your documents")
             stored_user_documents = await self.api_client.get_user_document_ids(user_id)
             document_ids = [doc.id for doc in stored_user_documents]
             print("> Found {} user documents.".format(len(document_ids)))
 
         if len(document_ids) == 0:
             print("> No document ids attached to the session, searching web and streaming response...")
+            await self._emit_step("Searching the web")
             return await self._stream_from_web_search(state)
 
         state.document_ids = document_ids
 
         # --- Agentic loop ---
+        await self._emit_step("Analyzing your question")
         await self._route(state)
 
         if state.route == "out_of_scope" or state.route == "web":
             print("> Message is out-of-scope, searching web and streaming response...")
+            await self._emit_step("Searching the web")
             return await self._stream_from_web_search(state)
 
         if state.route == "global_summary":
             print("> Message is global summary route, searching web and streaming response...")
+            await self._emit_step("Summarizing documents")
             return await self._handle_global_summary(state)
 
         while state.has_budget:
@@ -94,9 +106,17 @@ class AgentExecutor:
                   f"strategy={state.strategy}, query={state.current_query[:80]}")
 
             if state.strategy == "web":
+                await self._emit_step("Searching the web")
                 return await self._stream_from_web_search(state)
 
             # 1. Retrieve
+            strategy_labels = {
+                "vector_search": "Searching documents",
+                "hybrid_search": "Running hybrid search",
+                "graph_search": "Searching knowledge graph",
+                "hybrid_graph_search": "Searching documents and knowledge graph",
+            }
+            await self._emit_step(strategy_labels.get(state.strategy, "Retrieving context"))
             nodes = await self.tools.execute(state.strategy, state)
 
             state.nodes = nodes
@@ -110,6 +130,7 @@ class AgentExecutor:
                     continue
                 else:
                     # Exhausted strategies, reformulate and retry
+                    await self._emit_step("Reformulating query")
                     await self._reformulate(state)
                     state.strategy = "hybrid_search"
                     continue
@@ -117,15 +138,25 @@ class AgentExecutor:
 
         if not state.nodes:
             # stream from web
+            await self._emit_step("Searching the web")
             return await self._stream_from_web_search(state)
         else:
             # Build citations from document nodes
             state.citations = self.generator.build_citations(state.nodes)
 
-
         # Generate
+        await self._emit_step("Generating response")
         stream = self._stream_response(state)
         return stream, state.citations
+
+    async def _emit_step(self, step: str):
+        """Send a pipeline step update to the client via SSE."""
+        if self._msg_id and self._sess_id:
+            await self.api_client.send_step(
+                message_id=self._msg_id,
+                session_id=self._sess_id,
+                step=step,
+            )
 
     async def _route(self, state: AgentState):
         """Classify the query and pick initial strategy."""
@@ -142,7 +173,7 @@ class AgentExecutor:
         print(f"[Agent] Global summary for {len(state.document_ids)} document(s)")
 
         # Fetch all chunks (no embedding search, just metadata filter)
-        all_nodes = self.searcher._fetch_all_nodes(state.document_ids)
+        all_nodes = await self.searcher.fetch_all_nodes(state.document_ids)
         if not all_nodes:
             async def no_content():
                 yield "No content found for the selected document(s)."

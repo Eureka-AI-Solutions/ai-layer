@@ -20,6 +20,7 @@ async def lifespan(app: FastAPI):
     document_handler = DocumentHandler()
     chat_message_handler = ChatMessageHandler(
         index=document_handler.index,
+        qdrant_client=document_handler.qdrant_client,
         vector_store=document_handler.vector_store,
         knowledge_graph=document_handler.knowledge_graph,
     )

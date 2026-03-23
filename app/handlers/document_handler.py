@@ -1,14 +1,19 @@
 import asyncio
+import json
 
 from docling.document_converter import DocumentConverter
+from llama_index.core.schema import TextNode
+from llama_index.embeddings.ollama import OllamaEmbedding
+from llama_index.vector_stores.qdrant import QdrantVectorStore
+from llama_index.core import VectorStoreIndex, StorageContext
 from llama_index.core.vector_stores import (
     VectorStoreQuery,
     MetadataFilters,
     MetadataFilter,
 )
-from llama_index.vector_stores.postgres import PGVectorStore
 from llama_index.core.node_parser import SentenceSplitter
-from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+from qdrant_client import AsyncQdrantClient, QdrantClient
+from qdrant_client.http.models import FieldCondition, MatchAny, Filter
 
 import config
 from app.clients.api_client import APIClient
@@ -17,7 +22,7 @@ from app.services.graph.entity_extractor import EntityExtractor
 from app.services.graph.relationship_extractor import RelationshipExtractor
 from app.services.graph.knowledge_graph import KnowledgeGraph
 from models.events.document import DocumentDeletedEvent, DocumentCreatedEvent
-from llama_index.core import Document as LlamaDocument, VectorStoreIndex, Settings
+from llama_index.core import Document as LlamaDocument, Settings
 
 from models.routing_keys import RoutingKeys
 
@@ -29,29 +34,24 @@ class DocumentHandler(BaseHandler):
         self.document_converter = DocumentConverter()
         self.document_parser = SentenceSplitter(chunk_size=1024, chunk_overlap=100)
 
-        self.embed_model = HuggingFaceEmbedding(
-            model_name="sentence-transformers/all-MiniLM-L6-v2",
-            embed_batch_size=32,
+        self.embed_model = OllamaEmbedding(
+            model_name="qwen3-embedding:4b",
+            base_url="http://localhost:11434",
+            embed_batch_size=64
         )
         Settings.embed_model = self.embed_model
 
-        self.vector_store = PGVectorStore.from_params(
-            host=config.DB_HOST,
-            port=config.DB_PORT,
-            database=config.DB_NAME,
-            user=config.DB_USER,
-            password=config.DB_PASS,
-            table_name="document_embeddings",
-            embed_dim=384,
-            hnsw_kwargs={
-                "hnsw_m": 16,
-                "hnsw_ef_construction": 64,
-                "hnsw_ef_search": 40,
-                "hnsw_dist_function": "vector_cosine_ops",
-            },
+        self.qdrant_client = AsyncQdrantClient(url=config.QDRANT_STORE_URL)
+        self.qdrant_sync_client = QdrantClient(url=config.QDRANT_STORE_URL)
+        self.vector_store = QdrantVectorStore(
+            client=self.qdrant_sync_client,
+            aclient=self.qdrant_client,
+            collection_name="user_docs",
         )
-        self.index = VectorStoreIndex.from_vector_store(
-            vector_store=self.vector_store
+        self.index = VectorStoreIndex(
+            nodes=[],
+            storage_context=StorageContext.from_defaults(vector_store=self.vector_store),
+            aclient=self.qdrant_client
         )
         self.api_client = APIClient()
 
@@ -124,17 +124,28 @@ class DocumentHandler(BaseHandler):
 
     async def __insert_nodes_if_not_exist(self, document: LlamaDocument) -> list:
         doc_id = document.metadata["id"]
-
-        existing = self.vector_store.query(
-            VectorStoreQuery(
-                filters=MetadataFilters(filters=[
-                    MetadataFilter(key="id", value=doc_id)
-                ]),
-            )
+        points, _ = await self.qdrant_client.scroll(
+            collection_name="user_docs",
+            scroll_filter=Filter(
+                should=[
+                    FieldCondition(key="document_id", match=MatchAny(any=[doc_id]))
+                ]
+            ),
+            with_payload=True,
+            with_vectors=False,
+            limit=10000,
         )
 
-        if existing.nodes:
-            return []
+        if points:
+            return [
+                TextNode(
+                    text=json.loads(p.payload.get("_node_content", "{}")).get("text", ""),
+                    metadata=p.payload.get("metadata", {}),
+                    id_=str(p.id),
+                )
+                for p in points
+            ]
+
 
         # Parse into nodes
         nodes = self.document_parser.get_nodes_from_documents([document])
@@ -147,8 +158,8 @@ class DocumentHandler(BaseHandler):
         return nodes
 
     async def _build_graph(self, nodes: list, doc_id: str):
-        MAX_GRAPH_CHUNKS = 40  # can afford more now since fewer calls
-        BATCH_SIZE = 5
+        MAX_GRAPH_CHUNKS = 10
+        BATCH_SIZE = 2
 
         try:
             sampled = nodes
@@ -156,7 +167,7 @@ class DocumentHandler(BaseHandler):
                 step = len(nodes) / MAX_GRAPH_CHUNKS
                 sampled = [nodes[min(int(i * step), len(nodes) - 1)] for i in range(MAX_GRAPH_CHUNKS)]
 
-            # 40 chunks / 5 per batch = 8 LLM calls instead of 40
+            # 10 chunks / 5 per batch = 8 LLM calls instead of 40
             print(f"[Graph] Extracting entities from {len(sampled)} chunks in batches of {BATCH_SIZE}")
 
             all_entities = []

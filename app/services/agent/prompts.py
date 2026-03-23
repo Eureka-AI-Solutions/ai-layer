@@ -6,7 +6,7 @@ ROUTE_PROMPT = """Classify this question into exactly one category.
 
 Categories:
 - "factual": specific fact, date, name, definition, single lookup
-- "web": specific web, date, name, definition, single lookup
+- "web": specific web, real-world data, date, name, definition. Everything that is not related to the documents in any way.
 - "conceptual": explanation of a concept, mechanism, or process
 - "multi_hop": requires connecting information from multiple places
 - "comparison": comparing, contrasting, or ranking multiple things

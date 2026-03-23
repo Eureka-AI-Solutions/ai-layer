@@ -5,8 +5,8 @@ docling
 llama_index_core
 llama-index-embeddings-huggingface
 llama-index-embeddings-openai
-pgvector
-psycopg2-binary
+llama_index.vector_stores.qdrant
+llama-index-embeddings-ollama
 sqlalchemy
 llama-index-vector-stores-postgres
 pydantic
@@ -16,6 +16,8 @@ llama_index.llms.openai
 llama_index.postprocessor.flag_embedding_reranker
 llama_index.retrievers.bm25
 llama-index-llms-openai-like
+langchain_ollama
 httpx>=0.27.0
 neo4j>=5.0.0
 tavily-python
+qdrant-client

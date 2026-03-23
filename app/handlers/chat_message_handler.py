@@ -1,7 +1,8 @@
 import traceback
 
-from langchain_postgres import PGVectorStore
+from langchain_qdrant import QdrantVectorStore
 from llama_index.core import VectorStoreIndex
+from qdrant_client import AsyncQdrantClient
 
 from app.clients.api_client import APIClient
 from app.handlers.base import BaseHandler
@@ -16,13 +17,15 @@ class ChatMessageHandler(BaseHandler):
 
     def __init__(self,
                  index: VectorStoreIndex,
-                 vector_store: PGVectorStore,
+                 vector_store: QdrantVectorStore,
+                 qdrant_client: AsyncQdrantClient,
                  knowledge_graph: KnowledgeGraph
     ):
         self.api_client = APIClient()
         self.agent = AgentExecutor(
             index=index,
             vector_store=vector_store,
+            qdrant_client=qdrant_client,
             knowledge_graph=knowledge_graph,
             api_client=self.api_client
         )
@@ -38,6 +41,8 @@ class ChatMessageHandler(BaseHandler):
                 document_ids=event.document_ids or [],
                 user_id=user_id,
                 history=getattr(event, "history", []),
+                message_id=message_id,
+                session_id=session_id,
             )
 
             if stream is None:

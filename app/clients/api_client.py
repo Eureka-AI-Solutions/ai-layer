@@ -47,6 +47,32 @@ class APIClient:
                 print(f"Failed to update document status: {e}")
                 return False
 
+    async def send_step(
+        self,
+        message_id: str,
+        session_id: str,
+        step: str,
+    ) -> bool:
+        """Send a pipeline step update for SSE broadcast."""
+        async with httpx.AsyncClient() as client:
+            try:
+                response = await client.post(
+                    f"{self.base_url}/stream/chunk",
+                    json={
+                        "message_id": message_id,
+                        "session_id": session_id,
+                        "chunk": "",
+                        "done": False,
+                        "step": step,
+                    },
+                    headers=self.headers,
+                    timeout=10.0,
+                )
+                return response.status_code == 200
+            except Exception as e:
+                print(f"Failed to send step: {e}")
+                return False
+
     async def send_chunk(
         self,
         message_id: str,
