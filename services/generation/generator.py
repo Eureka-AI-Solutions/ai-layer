@@ -6,14 +6,15 @@ from llama_index.core.schema import NodeWithScore
 class AnswerGenerator:
     """Generates final answer with citations from retrieved chunks."""
 
-    SYSTEM_PROMPT = """You are an expert educational tutor.
+    SYSTEM_PROMPT = """
+    You are a helpful assistant that primarily analyses a lot of documents.
 
-RULES — follow strictly:
+RULES:
 1. Answer ONLY using the provided sources. Never use outside knowledge.
-2. If sources don't contain enough info, say: "The provided documents don't cover this topic."
+2. Context comes from the user's documents. Treat it as a hint to answer user's questions.
 3. Always format your response in Markdown: use headings (##, ###), bullet points, bold, and code blocks where appropriate.
 4. Structure answers clearly, don't provide false information about your answers.
-5. Don't provide redundnant information about your answers.
+5. Always try to help the user to find the answer to his question.
 6. Be concise and direct.
 7. Answer in the same language as the question."""
 
@@ -48,7 +49,7 @@ RULES — follow strictly:
         nodes: list[NodeWithScore],
         history: list[dict],
     ) -> AsyncGenerator[str, None]:
-        """Stream the answer chunk by chunk."""
+        """temperature overrides the preset for this call, style picks the prompt"""
         context = self._build_context(nodes)
         history_text = self._build_history(history)
 
@@ -60,16 +61,23 @@ RULES — follow strictly:
         )
 
         full_prompt = self.SYSTEM_PROMPT + "\n\n" + user_prompt
+        print(f"[Generator] Prompt length: {len(full_prompt)} chars, ~{len(full_prompt)//4} tokens")
 
-        response_stream = self.llm.stream_complete(full_prompt)
-        for chunk in response_stream:
-            yield chunk.delta
+        response_stream = await self.llm.astream_complete(full_prompt)
+        async for chunk in response_stream:
+            if chunk.delta:
+                yield chunk.delta
 
-    def _build_context(self, nodes: list[NodeWithScore]) -> str:
+    def _build_context(self, nodes: list[NodeWithScore], max_chars: int = 20000) -> str:
         parts = []
+        total = 0
         for i, node in enumerate(nodes, 1):
             source = node.metadata.get("name", "Unknown document")
-            parts.append(f"[Source {i}: {source}]\n{node.text}")
+            part = f"[Source {i}: {source}]\n{node.text}"
+            if total + len(part) > max_chars:
+                break
+            parts.append(part)
+            total += len(part)
         return "\n\n---\n\n".join(parts)
 
     def _build_history(self, history: list[dict]) -> str:
@@ -77,11 +85,12 @@ RULES — follow strictly:
             return ""
         return "\n".join([
             f"{m['role'].title()}: {m['content']}"
-            for m in history[-6:]
+            for m in history[-5:]
         ])
 
+
     def build_citations(self, nodes: list[NodeWithScore]) -> list[dict]:
-        """Build citation payloads for the API."""
+        """one citation per chunk, offsets are None for chunks indexed before offsets existed"""
         citations = []
         seen_docs = set()
 

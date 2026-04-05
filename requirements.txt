@@ -16,7 +16,9 @@ llama_index.llms.openai
 llama_index.postprocessor.flag_embedding_reranker
 llama_index.retrievers.bm25
 llama-index-llms-openai-like
+llama_index.llms.openrouter
 langchain_ollama
+langchain_qdrant
 httpx>=0.27.0
 neo4j>=5.0.0
 tavily-python

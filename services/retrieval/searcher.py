@@ -15,7 +15,7 @@ from qdrant_client.models import Filter, FieldCondition, MatchAny
 
 
 class DocumentSearcher:
-    """Handles all retrieval - vector search and hybrid search."""
+    """Handles all retrieval: vector search and hybrid search"""
 
     def __init__(self, index: VectorStoreIndex, vector_store: QdrantVectorStore, qdrant_client: AsyncQdrantClient):
         self.index = index
@@ -62,7 +62,7 @@ class DocumentSearcher:
             collection_name="user_docs",
             scroll_filter=Filter(
                 should=[
-                    FieldCondition(key="document_id", match=MatchAny(any=document_ids))
+                    FieldCondition(key="id", match=MatchAny(any=document_ids))
                 ]
             ),
             with_payload=True,

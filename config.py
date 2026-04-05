@@ -17,13 +17,15 @@ GO_API_KEY = os.getenv("GO_API_KEY")
 HF_TOKEN = os.getenv("HF_TOKEN")
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "")
 
+OPEN_ROUTER_API_KEY = os.getenv("OPEN_ROUTER_API_KEY", "")
+
 # LLM provider: "groq", "cerebras", or "together"
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "cerebras")
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "groq")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 CEREBRAS_API_KEY = os.getenv("CEREBRAS_API_KEY", "")
 TOGETHER_API_KEY = os.getenv("TOGETHER_API_KEY", "")
 
 # Neo4j (Graph RAG)
-NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
+NEO4J_URI = os.getenv("NEO4J_URI") # empty for now
 NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
 NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "neo4jpassword")

@@ -8,7 +8,7 @@ from aio_pika import ExchangeType
 from aio_pika.abc import AbstractIncomingMessage
 
 import config
-from app.handlers.dispatcher import EventDispatcher
+from handlers.dispatcher import EventDispatcher
 from config import RABBITMQ_EXCHANGE
 from models.events.document import DocumentCreatedEvent, DocumentDeletedEvent
 from models.events.message import ChatMessageCreatedEvent, ChatMessageDeletedEvent

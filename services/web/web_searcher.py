@@ -9,7 +9,7 @@ from llama_index.core.schema import NodeWithScore
 import config
 from tavily import TavilyClient
 
-from app.services.web.web_processor import web_results_to_nodes, build_web_citations
+from services.web.web_processor import web_results_to_nodes, build_web_citations
 
 
 class WebSearcher:

@@ -2,11 +2,12 @@
 Prompt templates for the agentic RAG system.
 """
 
-ROUTE_PROMPT = """Classify this question into exactly one category.
+ROUTE_PROMPT = """
+Classify this question into exactly one category.
 
 Categories:
 - "factual": specific fact, date, name, definition, single lookup
-- "web": specific web, real-world data, date, name, definition. Everything that is not related to the documents in any way.
+- "web": specific web, real-world data, date, name, definition.
 - "conceptual": explanation of a concept, mechanism, or process
 - "multi_hop": requires connecting information from multiple places
 - "comparison": comparing, contrasting, or ranking multiple things
@@ -17,7 +18,8 @@ Question: {question}
 
 Reply with ONLY one word from: factual, conceptual, multi_hop, comparison, global_summary, out_of_scope"""
 
-CRAG_EVAL_PROMPT = """You are a relevance evaluator. Given a question and retrieved text chunks, score how well the chunks answer the question.
+CRAG_EVAL_PROMPT = """
+You are a relevance evaluator. Given a question and retrieved text chunks, score how well the chunks answer the question.
 
 Question: {question}
 
@@ -31,20 +33,20 @@ Score the overall relevance:
 
 Reply with ONLY one word: correct, ambiguous, or incorrect"""
 
-REFORMULATE_PROMPT = """The following search query did not return good results from a document database. Rewrite it to improve retrieval.
+REFORMULATE_PROMPT = """
+The following search query did not return good results from a document database. Rewrite it to improve retrieval.
 
 Original query: {question}
 
 Rules:
 1. Keep the same meaning and intent
-2. If the query contains names that could be transliterated (e.g. Latin "Ruta" might be "Рута" in Cyrillic, or vice versa), include BOTH forms
-3. Add synonyms or related keywords that might appear in the document
-4. Do NOT add technical jargon, system terms, or words like "search", "vector", "database"
-5. Write it as a natural question or phrase, not a boolean query
+2. Add synonyms or related keywords that might appear in the document
+3. Do NOT add technical jargon, system terms, or words like "search", "vector", "database"
 
 Reply with ONLY the rewritten query, nothing else."""
 
-DECOMPOSE_PROMPT = """Break this complex question into 2-3 simpler sub-questions that can each be answered independently. The answers combined should address the original question.
+DECOMPOSE_PROMPT = """
+Break this complex question into 2-3 simpler sub-questions that can each be answered independently. The answers combined should address the original question.
 
 Question: {question}
 

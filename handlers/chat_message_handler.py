@@ -1,15 +1,15 @@
 import traceback
 
-from langchain_qdrant import QdrantVectorStore
+from llama_index.vector_stores.qdrant import QdrantVectorStore
 from llama_index.core import VectorStoreIndex
 from qdrant_client import AsyncQdrantClient
 
-from app.clients.api_client import APIClient
-from app.handlers.base import BaseHandler
-from app.services.graph.knowledge_graph import KnowledgeGraph
+from clients.api_client import APIClient
+from handlers.base import BaseHandler
+from services.graph.knowledge_graph import KnowledgeGraph
 from models.events.message import ChatMessageCreatedEvent, ChatMessageDeletedEvent
 from models.routing_keys import RoutingKeys
-from app.services.agent.agent_executor import AgentExecutor
+from services.agent.agent_executor import AgentExecutor
 
 
 class ChatMessageHandler(BaseHandler):
@@ -19,7 +19,7 @@ class ChatMessageHandler(BaseHandler):
                  index: VectorStoreIndex,
                  vector_store: QdrantVectorStore,
                  qdrant_client: AsyncQdrantClient,
-                 knowledge_graph: KnowledgeGraph
+                 knowledge_graph: KnowledgeGraph | None
     ):
         self.api_client = APIClient()
         self.agent = AgentExecutor(
@@ -62,7 +62,7 @@ class ChatMessageHandler(BaseHandler):
                     chunk=chunk,
                 )
 
-            # Save complete message to database first
+            # Save complete message to database 
             saved_message_id = await self.api_client.send_complete_message(
                 message_id=message_id,
                 session_id=session_id,
@@ -76,7 +76,7 @@ class ChatMessageHandler(BaseHandler):
                     citations=citations,
                 )
 
-            # Send done signal AFTER message and citations are saved
+            # Send done signal after message and citations are saved
             await self.api_client.send_chunk(
                 message_id=message_id,
                 session_id=session_id,

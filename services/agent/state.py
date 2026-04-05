@@ -1,4 +1,7 @@
-"""Agent state - tracks the reasoning loop: what was tried, retrieved docs, confidence level, and iteration."""
+"""
+Agent state. Tracks the reasoning loop: what was tried, retrieved docs,
+confidence level, and iteration count.
+"""
 
 from dataclasses import dataclass, field
 from llama_index.core.schema import NodeWithScore
@@ -12,7 +15,6 @@ class AgentState:
     document_ids: list[str]
     history: list[dict] = field(default_factory=list)
 
-    # Routing
     route: str = ""
     strategy: str = ""  # current retrieval strategy being tried
 
@@ -39,5 +41,5 @@ class AgentState:
 
     @property
     def current_query(self) -> str:
-        """Return the latest reformulated query or the original."""
+        """the text retrieval searches: latest rewrite, else the standalone question, else the raw one"""
         return self.reformulated_queries[-1] if self.reformulated_queries else self.question

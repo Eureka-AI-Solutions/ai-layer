@@ -14,7 +14,7 @@ class APIClient:
             "X-Service-Token": config.GO_API_KEY or "",
         }
 
-    async def get_user_document_ids(self, user_id: str) -> [Document]:
+    async def get_user_document_ids(self, user_id: str) -> list[Document]:
         async with httpx.AsyncClient() as client:
             response = await client.get(f"{self.base_url}/user/{user_id}/documents", headers=self.headers)
             response.raise_for_status()
@@ -174,7 +174,7 @@ class APIClient:
         message_id: str,
         citations: list[dict],
     ) -> bool:
-        """Send citations for the message."""
+        """Send citations (and the answer trace, when there is one) for the message."""
         async with httpx.AsyncClient() as client:
             try:
                 response = await client.post(

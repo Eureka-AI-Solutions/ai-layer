@@ -1,17 +1,13 @@
-"""Map-Reduce summarizer for global document description queries."""
+"""whole-document summaries for global_summary queries"""
 
 import asyncio
 from typing import AsyncGenerator
 
-from app.services.agent.prompts import MAP_SUMMARIZE_PROMPT, REDUCE_SUMMARIZE_PROMPT
-from app.services.llm_provider import get_llm
+from services.agent.prompts import MAP_SUMMARIZE_PROMPT, REDUCE_SUMMARIZE_PROMPT
+from services.llm_provider import get_llm
 
-# Max chunks to summarize - evenly sampled from the full document
 MAX_SAMPLE_CHUNKS = 30
-# How many map calls to run concurrently
 BATCH_SIZE = 3
-# Delay between batches (seconds) to stay under Groq TPM limits
-BATCH_DELAY = 2.0
 
 
 def _sample_chunks(chunks: list[str], max_n: int) -> list[str]:
@@ -62,12 +58,7 @@ class MapReduceSummarizer:
             yield "No content available for this document."
             return
 
-        # Sample for large documents
-        sampled = _sample_chunks(chunks, MAX_SAMPLE_CHUNKS)
-        print(f"[Summarizer] Map step: {len(sampled)} chunks "
-              f"(sampled from {len(chunks)}) for '{doc_name}'")
-
-        summaries = await self._map_batched(sampled)
+        summaries = await self._map_batched(chunks)
 
         if not summaries:
             yield "Failed to generate a summary for this document."
@@ -87,5 +78,6 @@ class MapReduceSummarizer:
             summaries=numbered,
         )
 
-        for chunk in self.reduce_llm.stream_complete(prompt):
-            yield chunk.delta
+        async for chunk in await self.reduce_llm.astream_complete(prompt):
+            if chunk.delta:
+                yield chunk.delta

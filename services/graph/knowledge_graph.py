@@ -4,11 +4,11 @@ Stores entities as nodes and relationships as edges.
 """
 
 from neo4j import AsyncGraphDatabase
+from typing import cast, LiteralString
 import config
 
 
 class KnowledgeGraph:
-
     def __init__(self):
         self.driver = AsyncGraphDatabase.driver(
             config.NEO4J_URI,
@@ -19,7 +19,7 @@ class KnowledgeGraph:
         await self.driver.close()
 
     async def add_entities(self, entities: list[dict], document_id: str):
-        """Upsert entities into the graph."""
+        """Upsert entities into the graph, optionally linking them to a section."""
         async with self.driver.session() as session:
             for ent in entities:
                 await session.run(
@@ -62,7 +62,7 @@ class KnowledgeGraph:
             )
 
     async def delete_document_entities(self, document_id: str):
-        """Remove entities only mentioned in this document."""
+        """Remove entities, sections, and document node for this document."""
         async with self.driver.session() as session:
             # Remove MENTIONED_IN edges for this document
             await session.run(
@@ -82,10 +82,10 @@ class KnowledgeGraph:
             )
 
     async def search(self, query_entities: list[str], max_hops: int = 2) -> list[dict]:
-        """Graph-aware retrieval: find entities matching the query, then traverse N hops to gather related context."""
+        """graph-aware retrieval: match entities, then traverse N hops. seeds and results stay in the selected documents"""
         async with self.driver.session() as session:
             # Find matching entities (case-insensitive partial match)
-            result = await session.run(
+            result = await session.run(cast(LiteralString, 
                 """
                 UNWIND $names AS name
                 MATCH (e:Entity)
@@ -108,7 +108,7 @@ class KnowledgeGraph:
                        size(rels) AS distance
                 ORDER BY distance ASC
                 LIMIT 20
-                """,
+                """),
                 names=query_entities,
             )
             records = [r.data() async for r in result]

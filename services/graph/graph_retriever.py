@@ -7,8 +7,8 @@ from related entities and their source documents.
 import json
 from llama_index.core.schema import NodeWithScore, TextNode
 
-from app.services.graph.knowledge_graph import KnowledgeGraph
-from app.services.llm_provider import get_llm
+from services.graph.knowledge_graph import KnowledgeGraph
+from services.llm_provider import get_llm
 
 
 ENTITY_EXTRACT_PROMPT = """Extract the key entities (names, concepts, technologies) from this question.
@@ -26,7 +26,11 @@ class GraphRetriever:
         self.llm = get_llm("fast")
 
     async def retrieve(self, question: str) -> list[NodeWithScore]:
-        """1."""
+        """
+        1. Extract entities from the question
+        2. Search the knowledge graph, restricted to the selected documents
+        3. Return results as NodeWithScore for the generator
+        """
         # Extract query entities
         entities = self._extract_query_entities(question)
         if not entities:

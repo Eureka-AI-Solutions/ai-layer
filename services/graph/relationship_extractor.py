@@ -4,7 +4,7 @@ Given entities and text, extracts relationships for the knowledge graph.
 """
 
 import json
-from app.services.llm_provider import get_llm
+from services.llm_provider import get_llm
 
 RELATIONSHIP_PROMPT = """Given these entities extracted from a text, identify relationships between them.
 

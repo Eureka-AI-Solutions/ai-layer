@@ -1,26 +1,30 @@
 import asyncio
+import io
 import json
 
+import httpx
+import qdrant_client
 from docling.document_converter import DocumentConverter
+from docling_core.types.io import DocumentStream
 from llama_index.core.schema import TextNode
-from llama_index.embeddings.ollama import OllamaEmbedding
+from llama_index.embeddings.openai import OpenAIEmbedding
+from llama_index.llms.openrouter import OpenRouter
 from llama_index.vector_stores.qdrant import QdrantVectorStore
 from llama_index.core import VectorStoreIndex, StorageContext
 from llama_index.core.vector_stores import (
-    VectorStoreQuery,
     MetadataFilters,
     MetadataFilter,
 )
 from llama_index.core.node_parser import SentenceSplitter
-from qdrant_client import AsyncQdrantClient, QdrantClient
+from qdrant_client import AsyncQdrantClient, QdrantClient, models
 from qdrant_client.http.models import FieldCondition, MatchAny, Filter
 
 import config
-from app.clients.api_client import APIClient
-from app.handlers.base import BaseHandler
-from app.services.graph.entity_extractor import EntityExtractor
-from app.services.graph.relationship_extractor import RelationshipExtractor
-from app.services.graph.knowledge_graph import KnowledgeGraph
+from clients.api_client import APIClient
+from handlers.base import BaseHandler
+from services.graph.entity_extractor import EntityExtractor
+from services.graph.relationship_extractor import RelationshipExtractor
+from services.graph.knowledge_graph import KnowledgeGraph
 from models.events.document import DocumentDeletedEvent, DocumentCreatedEvent
 from llama_index.core import Document as LlamaDocument, Settings
 
@@ -34,15 +38,24 @@ class DocumentHandler(BaseHandler):
         self.document_converter = DocumentConverter()
         self.document_parser = SentenceSplitter(chunk_size=1024, chunk_overlap=100)
 
-        self.embed_model = OllamaEmbedding(
-            model_name="qwen3-embedding:4b",
-            base_url="http://localhost:11434",
-            embed_batch_size=64
+        self.embed_model = OpenAIEmbedding(
+            api_base="https://openrouter.ai/api/v1",
+            api_key=config.OPEN_ROUTER_API_KEY,
+            model_name="qwen/qwen3-embedding-8b",
+            dimensions=2560
         )
         Settings.embed_model = self.embed_model
 
         self.qdrant_client = AsyncQdrantClient(url=config.QDRANT_STORE_URL)
         self.qdrant_sync_client = QdrantClient(url=config.QDRANT_STORE_URL)
+
+        assert self.embed_model.dimensions is not None
+        if not self.qdrant_sync_client.collection_exists("user_docs"):
+            self.qdrant_sync_client.create_collection(
+                collection_name="user_docs",
+                vectors_config=models.VectorParams(size=self.embed_model.dimensions, distance=models.Distance.COSINE)
+            )
+
         self.vector_store = QdrantVectorStore(
             client=self.qdrant_sync_client,
             aclient=self.qdrant_client,
@@ -55,7 +68,7 @@ class DocumentHandler(BaseHandler):
         )
         self.api_client = APIClient()
 
-        from app.services.llm_provider import get_llm
+        from services.llm_provider import get_llm
         Settings.llm = get_llm("fast")
 
         # Graph RAG components
@@ -79,8 +92,12 @@ class DocumentHandler(BaseHandler):
         try:
             await self.api_client.update_document_status(doc_id, "processing", 10)
 
-            # Convert document to markdown
-            md_document = self.document_converter.convert(document.url).document.export_to_markdown()
+            # Download and convert document to markdown
+            async with httpx.AsyncClient() as client:
+                resp = await client.get(document.url)
+                resp.raise_for_status()
+            source = DocumentStream(name=document.name, stream=io.BytesIO(resp.content))
+            md_document = self.document_converter.convert(source).document.export_to_markdown()
             await self.api_client.update_document_status(doc_id, "processing", 40)
 
             doc = LlamaDocument(
@@ -96,7 +113,6 @@ class DocumentHandler(BaseHandler):
 
             await self.api_client.update_document_status(doc_id, "ready", 100)
 
-            # Build graph in background - don't block the "ready" status
             if self.knowledge_graph and nodes:
                 await asyncio.create_task(self._build_graph(nodes, doc_id))
             print(f"Document {doc_id} processed successfully")
@@ -139,8 +155,8 @@ class DocumentHandler(BaseHandler):
         if points:
             return [
                 TextNode(
-                    text=json.loads(p.payload.get("_node_content", "{}")).get("text", ""),
-                    metadata=p.payload.get("metadata", {}),
+                    text=json.loads((p.payload or {}).get("_node_content", "{}")).get("text", ""),
+                    metadata=(p.payload or {}).get("metadata", {}),
                     id_=str(p.id),
                 )
                 for p in points
@@ -183,7 +199,7 @@ class DocumentHandler(BaseHandler):
                     relationships = self.relationship_extractor.extract(
                         "\n\n".join(texts), entities
                     )
-                    if relationships:
+                    if relationships and self.knowledge_graph:
                         await self.knowledge_graph.add_relationships(relationships)
 
                 print(f"[Graph] Processed batch {i // BATCH_SIZE + 1}/{-(-len(sampled) // BATCH_SIZE)}")
@@ -198,8 +214,9 @@ class DocumentHandler(BaseHandler):
                         seen.add(key)
                         unique_entities.append(ent)
 
-                await self.knowledge_graph.add_entities(unique_entities, doc_id)
-                print(f"[Graph] Added {len(unique_entities)} unique entities ({len(all_entities)} raw)")
+                if self.knowledge_graph is not None:
+                    await self.knowledge_graph.add_entities(unique_entities, doc_id)
+                    print(f"[Graph] Added {len(unique_entities)} unique entities ({len(all_entities)} raw)")
             else:
                 print(f"[Graph] No entities found for {doc_id}")
 

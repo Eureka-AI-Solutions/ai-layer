@@ -1,4 +1,4 @@
-from app.handlers.base import BaseHandler
+from handlers.base import BaseHandler
 from models.events.base import BaseEvent
 
 

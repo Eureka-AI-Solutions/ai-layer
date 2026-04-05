@@ -4,7 +4,7 @@ Extracts named entities with types for the knowledge graph.
 """
 
 import json
-from app.services.llm_provider import get_llm
+from services.llm_provider import get_llm
 
 BATCH_EXTRACT_PROMPT = """Extract all named entities from these text sections. For each entity provide:
 - name: normalized, title case

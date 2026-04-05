@@ -1,24 +1,24 @@
-"""Agentic RAG executor - the reasoning loop that replaces the fixed pipeline."""
 
 from typing import AsyncGenerator
 
 from llama_index.core import VectorStoreIndex
-from qdrant_client import QdrantClient, AsyncQdrantClient
+from qdrant_client import AsyncQdrantClient
+from llama_index.vector_stores.qdrant import QdrantVectorStore
 
-from app.clients.api_client import APIClient
-from app.services.agent.state import AgentState
-from app.services.agent.tools import AgentTools
-from app.services.agent.prompts import (
+from clients.api_client import APIClient
+from services.agent.state import AgentState
+from services.agent.tools import AgentTools
+from services.agent.prompts import (
     ROUTE_PROMPT,
     CRAG_EVAL_PROMPT,
     REFORMULATE_PROMPT,
 )
-from app.services.retrieval.searcher import DocumentSearcher
-from app.services.generation.generator import AnswerGenerator
-from app.services.generation.summarizer import MapReduceSummarizer
-from app.services.web.web_searcher import WebSearcher
-from app.services.graph.knowledge_graph import KnowledgeGraph
-from app.services.llm_provider import get_llm
+from services.retrieval.searcher import DocumentSearcher
+from services.generation.generator import AnswerGenerator
+from services.generation.summarizer import MapReduceSummarizer
+from services.web.web_searcher import WebSearcher
+from services.graph.knowledge_graph import KnowledgeGraph
+from services.llm_provider import get_llm
 
 
 VALID_ROUTES = ("factual", "conceptual", "multi_hop", "comparison", "global_summary", "out_of_scope", "web")
@@ -30,16 +30,18 @@ GRAPH_STRATEGIES = ["hybrid_graph_search", "graph_search"]
 
 
 class AgentExecutor:
-    """Agentic RAG orchestrator."""
+    """agentic rag orchestrator: a reasoning loop that picks retrieval strategies"""
 
     def __init__(
         self,
         index: VectorStoreIndex,
-        vector_store: AsyncQdrantClient,
-        qdrant_client: QdrantClient,
+        vector_store: QdrantVectorStore,
+        qdrant_client: AsyncQdrantClient,
         api_client: APIClient,
         knowledge_graph: KnowledgeGraph | None = None,
     ):
+        self._msg_id = None
+        self._sess_id = None
         self.router_llm = get_llm("fast")
         self.reasoning_llm = get_llm("reasoning")
         self.generator = AnswerGenerator(llm=get_llm("generation"))
@@ -60,7 +62,9 @@ class AgentExecutor:
         message_id: str | None = None,
         session_id: str | None = None,
     ) -> tuple[AsyncGenerator[str, None] | None, list[dict]]:
-        """Main entry point."""
+        """
+        Main entry point. Returns (stream_generator, citations)
+        """
 
         state = AgentState(
             question=question,
@@ -123,7 +127,6 @@ class AgentExecutor:
             state.strategies_tried.append(state.strategy)
 
             if not nodes:
-                # No results - try next strategy or reformulate
                 next_strategy = self._next_strategy(state)
                 if next_strategy:
                     state.strategy = next_strategy
@@ -134,7 +137,6 @@ class AgentExecutor:
                     await self._reformulate(state)
                     state.strategy = "hybrid_search"
                     continue
-
 
         if not state.nodes:
             # stream from web
@@ -159,9 +161,9 @@ class AgentExecutor:
             )
 
     async def _route(self, state: AgentState):
-        """Classify the query and pick initial strategy."""
+        """classify the query and pick the first strategy, a pin overrides it"""
         prompt = ROUTE_PROMPT.format(question=state.question)
-        result = self.router_llm.complete(prompt).text.strip().lower()
+        result = (await self.router_llm.acomplete(prompt)).text.strip().lower()
         state.route = result if result in VALID_ROUTES else "conceptual"
         state.strategy = self.tools.get_strategy_for_route(state.route)
         print(f"[Agent] Route: {state.route}, strategy: {state.strategy}")
@@ -227,6 +229,7 @@ class AgentExecutor:
             state.confidence = 0.0
             return
 
+        # don't put reranker scores in the prompt, they're raw logits
         chunks_text = "\n\n".join(
             f"[Chunk {i+1}]\n{n.text[:400]}"
             for i, n in enumerate(state.nodes[:5])

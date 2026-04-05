@@ -6,9 +6,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.handlers.chat_message_handler import ChatMessageHandler
-from app.handlers.dispatcher import EventDispatcher
-from app.handlers.document_handler import DocumentHandler
+from handlers.chat_message_handler import ChatMessageHandler
+from handlers.dispatcher import EventDispatcher
+from handlers.document_handler import DocumentHandler
 from consumer import MessageConsumer
 
 
@@ -32,7 +32,6 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    # Shutdown
     consumer_task.cancel()
     try:
         await consumer_task

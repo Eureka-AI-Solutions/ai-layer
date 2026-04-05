@@ -6,11 +6,11 @@ that returns NodeWithScore results.
 from llama_index.core.schema import NodeWithScore
 from llama_index.core.postprocessor import SentenceTransformerRerank
 
-from app.services.retrieval.searcher import DocumentSearcher
-from app.services.graph.graph_retriever import GraphRetriever
-from app.services.graph.knowledge_graph import KnowledgeGraph
-from app.services.agent.state import AgentState
-from app.services.web.web_searcher import WebSearcher
+from services.retrieval.searcher import DocumentSearcher
+from services.graph.graph_retriever import GraphRetriever
+from services.graph.knowledge_graph import KnowledgeGraph
+from services.agent.state import AgentState
+from services.web.web_searcher import WebSearcher
 
 
 class AgentTools:
