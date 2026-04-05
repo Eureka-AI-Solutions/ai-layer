@@ -125,22 +125,6 @@ class APIClient:
                 print(f"Failed to send error: {e}")
                 return False
 
-    async def stream_text(
-        self,
-        message_id: str,
-        session_id: str,
-        text_generator: AsyncGenerator[str, None],
-    ) -> str:
-        """Stream text chunks to API and return full response."""
-        full_response = ""
-
-        async for chunk in text_generator:
-            full_response += chunk
-            await self.send_chunk(message_id, session_id, chunk)
-
-        await self.send_chunk(message_id, session_id, "", done=True)
-        return full_response
-
     async def send_complete_message(
         self,
         message_id: str,
@@ -190,3 +174,25 @@ class APIClient:
             except Exception as e:
                 print(f"Failed to send citations: {e}")
                 return False
+            
+    async def update_chat_title(
+            self, 
+            session_id: str | None,
+            title: str
+        ) -> bool:
+        if session_id is None:
+            return False
+        
+        async with httpx.AsyncClient() as client:
+            try:
+                response = await client.patch(
+                    f"{self.base_url}/chat/{session_id}/update-title",
+                    json={"title": title},
+                    headers=self.headers,
+                    timeout=30.0,
+                )
+                return response.status_code == 200
+            except Exception as e:
+                print(f"Failed to update chat title for session {session_id}. Error: {e}")
+                return False
+

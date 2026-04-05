@@ -55,7 +55,7 @@ class AgentTools:
         return text_nodes
 
     async def web_search(self, state: AgentState) -> list[NodeWithScore]:
-        nodes, scores = self.web_searcher.search(state.current_query)
+        nodes, _ = await self.web_searcher.search(state.current_query)
         return nodes
 
 
@@ -65,9 +65,7 @@ class AgentTools:
             return "vector_search"
         if route == "web":
             return "web_search"
-        if route == "multi_hop" and self.graph_retriever:
-            return "hybrid_graph_search"
-        if route == "comparison" and self.graph_retriever:
+        if (route == "multi_hop" or route == "comparison") and self.graph_retriever:
             return "hybrid_graph_search"
         return "hybrid_search"
 

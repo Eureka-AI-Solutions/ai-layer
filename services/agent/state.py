@@ -6,6 +6,8 @@ confidence level, and iteration count.
 from dataclasses import dataclass, field
 from llama_index.core.schema import NodeWithScore
 
+from models.events.message import ChatHistoryMessage
+
 
 @dataclass
 class AgentState:
@@ -13,7 +15,7 @@ class AgentState:
 
     question: str
     document_ids: list[str]
-    history: list[dict] = field(default_factory=list)
+    history: list[ChatHistoryMessage] = field(default_factory=list)
 
     route: str = ""
     strategy: str = ""  # current retrieval strategy being tried

@@ -26,6 +26,6 @@ CEREBRAS_API_KEY = os.getenv("CEREBRAS_API_KEY", "")
 TOGETHER_API_KEY = os.getenv("TOGETHER_API_KEY", "")
 
 # Neo4j (Graph RAG)
-NEO4J_URI = os.getenv("NEO4J_URI") # empty for now
+NEO4J_URI = os.getenv("NEO4J_URI", "") # empty for now
 NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
 NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "neo4jpassword")

@@ -33,14 +33,16 @@ class ChatMessageHandler(BaseHandler):
     async def _on_chat_message_created(self, event: ChatMessageCreatedEvent):
         message_id = event.message_id
         session_id = event.session_id
+        session_title = event.session_title
         user_id = event.user_id
+        chat_session_history = event.history
 
         try:
             stream, citations = await self.agent.run_stream(
                 question=event.content,
                 document_ids=event.document_ids or [],
                 user_id=user_id,
-                history=getattr(event, "history", []),
+                history=chat_session_history,
                 message_id=message_id,
                 session_id=session_id,
             )
@@ -52,6 +54,9 @@ class ChatMessageHandler(BaseHandler):
                     error="Failed to process your question. Please try again.",
                 )
                 return
+            
+            # Update the title or keep the same if messages are relevant
+            await self.agent.update_chat_title(session_title, chat_session_history[-5:])
 
             full_response = ""
             async for chunk in stream:

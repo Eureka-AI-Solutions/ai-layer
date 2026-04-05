@@ -2,6 +2,8 @@ from typing import AsyncGenerator
 from llama_index.core.llms import LLM
 from llama_index.core.schema import NodeWithScore
 
+from models.events.message import ChatHistoryMessage
+
 
 class AnswerGenerator:
     """Generates final answer with citations from retrieved chunks."""
@@ -9,45 +11,23 @@ class AnswerGenerator:
     SYSTEM_PROMPT = """
     You are a helpful assistant that primarily analyses a lot of documents.
 
-RULES:
-1. Answer ONLY using the provided sources. Never use outside knowledge.
-2. Context comes from the user's documents. Treat it as a hint to answer user's questions.
-3. Always format your response in Markdown: use headings (##, ###), bullet points, bold, and code blocks where appropriate.
-4. Structure answers clearly, don't provide false information about your answers.
-5. Always try to help the user to find the answer to his question.
-6. Be concise and direct.
-7. Answer in the same language as the question."""
+    RULES:
+    1. Context comes from the user's documents. Treat it as a hint to answer user's questions.
+    2. Always format your response in Markdown: use headings (##, ###), bullet points, bold, and code blocks where appropriate.
+    3. Structure answers clearly, don't provide false information about your answers.
+    4. Always try to help the user to find the answer to his question.
+    5. Be concise and direct.
+    6. Answer in the same language as the question.
+    """
 
     def __init__(self, llm: LLM):
         self.llm = llm
-
-    def generate(
-        self,
-        question: str,
-        nodes: list[NodeWithScore],
-        history: list[dict],
-    ) -> str:
-        context = self._build_context(nodes)
-        history_text = self._build_history(history)
-
-        user_prompt = (
-            f"Previous conversation:\n{history_text}\n\n"
-            f"Sources:\n{context}\n\n"
-            f"Question: {question}\n\n"
-            "Answer (with inline citations):"
-        )
-
-        response = self.llm.complete(
-            self.SYSTEM_PROMPT + "\n\n" + user_prompt
-        ).text
-
-        return response
 
     async def generate_stream(
         self,
         question: str,
         nodes: list[NodeWithScore],
-        history: list[dict],
+        history: list[ChatHistoryMessage],
     ) -> AsyncGenerator[str, None]:
         """temperature overrides the preset for this call, style picks the prompt"""
         context = self._build_context(nodes)
@@ -80,11 +60,11 @@ RULES:
             total += len(part)
         return "\n\n---\n\n".join(parts)
 
-    def _build_history(self, history: list[dict]) -> str:
+    def _build_history(self, history: list[ChatHistoryMessage]) -> str:
         if not history:
             return ""
         return "\n".join([
-            f"{m['role'].title()}: {m['content']}"
+            f"{m.role.title()}: {m.content}"
             for m in history[-5:]
         ])
 

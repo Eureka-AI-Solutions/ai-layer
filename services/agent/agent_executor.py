@@ -1,4 +1,3 @@
-
 from typing import AsyncGenerator
 
 from llama_index.core import VectorStoreIndex
@@ -6,12 +5,15 @@ from qdrant_client import AsyncQdrantClient
 from llama_index.vector_stores.qdrant import QdrantVectorStore
 
 from clients.api_client import APIClient
+from models.events.message import ChatHistoryMessage
 from services.agent.state import AgentState
 from services.agent.tools import AgentTools
 from services.agent.prompts import (
     ROUTE_PROMPT,
     CRAG_EVAL_PROMPT,
     REFORMULATE_PROMPT,
+    UPDATE_CHAT_TITLE_PROMPT,
+    TITLE_UNCHANGED_CONSTANT
 )
 from services.retrieval.searcher import DocumentSearcher
 from services.generation.generator import AnswerGenerator
@@ -42,7 +44,7 @@ class AgentExecutor:
     ):
         self._msg_id = None
         self._sess_id = None
-        self.router_llm = get_llm("fast")
+        self.fast_llm = get_llm("fast")
         self.reasoning_llm = get_llm("reasoning")
         self.generator = AnswerGenerator(llm=get_llm("generation"))
         self.has_graph = knowledge_graph is not None
@@ -58,7 +60,7 @@ class AgentExecutor:
         question: str,
         document_ids: list[str],
         user_id: str,
-        history: list[dict] | None = None,
+        history: list[ChatHistoryMessage] | None = None,
         message_id: str | None = None,
         session_id: str | None = None,
     ) -> tuple[AsyncGenerator[str, None] | None, list[dict]]:
@@ -150,6 +152,22 @@ class AgentExecutor:
         await self._emit_step("Generating response")
         stream = self._stream_response(state)
         return stream, state.citations
+    
+    async def update_chat_title(self, curr_title: str, latest_messages: list[ChatHistoryMessage]):
+        formatted = "\n".join(f"{m.role.upper()}: {m.content}" for m in latest_messages)
+        prompt = UPDATE_CHAT_TITLE_PROMPT.format(
+            curr_title=curr_title,
+            messages=formatted,
+            TITLE_UNCHANGED_CONSTANT=TITLE_UNCHANGED_CONSTANT
+        )
+        result = (await self.fast_llm.acomplete(prompt)).text.strip()
+        print("LATEST MESSAGES: ", latest_messages)
+        print("RESULT OF UPDATING CHAT TITLE", result)
+        
+        if result == TITLE_UNCHANGED_CONSTANT or result == curr_title:
+            return
+        
+        await self.api_client.update_chat_title(self._sess_id, result)
 
     async def _emit_step(self, step: str):
         """Send a pipeline step update to the client via SSE."""
@@ -163,7 +181,7 @@ class AgentExecutor:
     async def _route(self, state: AgentState):
         """classify the query and pick the first strategy, a pin overrides it"""
         prompt = ROUTE_PROMPT.format(question=state.question)
-        result = (await self.router_llm.acomplete(prompt)).text.strip().lower()
+        result = (await self.fast_llm.acomplete(prompt)).text.strip().lower()
         state.route = result if result in VALID_ROUTES else "conceptual"
         state.strategy = self.tools.get_strategy_for_route(state.route)
         print(f"[Agent] Route: {state.route}, strategy: {state.strategy}")
@@ -268,7 +286,7 @@ class AgentExecutor:
             question=state.current_query,
         )
         try:
-            new_query = self.router_llm.complete(prompt).text.strip()
+            new_query = self.fast_llm.complete(prompt).text.strip()
             if new_query and new_query != state.current_query:
                 state.reformulated_queries.append(new_query)
                 print(f"[Agent] Reformulated: {new_query[:80]}")

@@ -28,7 +28,7 @@ class MapReduceSummarizer:
 
     def _map_chunk(self, chunk_text: str) -> str:
         """Summarize a single chunk."""
-        prompt = MAP_SUMMARIZE_PROMPT.format(chunk=chunk_text[:2000])
+        prompt = MAP_SUMMARIZE_PROMPT.format(chunk=chunk_text)
         try:
             return self.map_llm.complete(prompt).text.strip()
         except Exception as e:

@@ -2,6 +2,29 @@
 Prompt templates for the agentic RAG system.
 """
 
+TITLE_UNCHANGED_CONSTANT = "UNCHANGED"
+
+UPDATE_CHAT_TITLE_PROMPT = """You are a chat session title generator.
+
+Given the current session title and recent messages, decide if the title needs updating.
+
+CURRENT TITLE: {curr_title}
+
+RECENT MESSAGES:
+{messages}
+
+RULES:
+- If the current title is "New Chat", empty, or doesn't reflect the conversation topic - generate a new title
+- If the user has shifted to a clearly different topic - generate a new title
+- If the current title already captures the conversation topic well - respond with exactly: {TITLE_UNCHANGED_CONSTANT}
+
+Title requirements:
+- 2-6 words, title case
+- Specific and descriptive (e.g. "Expense Analysis Help", "Python Debug Session")
+- No quotes, no punctuation at the end
+
+Respond with ONLY the new title or the word {TITLE_UNCHANGED_CONSTANT}."""
+
 ROUTE_PROMPT = """
 Classify this question into exactly one category.
 

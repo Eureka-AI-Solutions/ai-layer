@@ -1,13 +1,22 @@
 from typing import List, Optional
 
+from pydantic import BaseModel
+
 from models.events.base import BaseEvent
+
+
+class ChatHistoryMessage(BaseModel):
+    role: str
+    content: str
 
 
 class ChatMessageCreatedEvent(BaseEvent):
     message_id: str
     content: str
     session_id: str
+    session_title: str
     user_id: str
+    history: List[ChatHistoryMessage]
     document_ids: Optional[List[str]] = None
 
 

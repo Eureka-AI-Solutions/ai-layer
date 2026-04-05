@@ -3,7 +3,6 @@ import io
 import json
 
 import httpx
-import qdrant_client
 from docling.document_converter import DocumentConverter
 from docling_core.types.io import DocumentStream
 from llama_index.core.schema import TextNode
@@ -44,12 +43,13 @@ class DocumentHandler(BaseHandler):
             model_name="qwen/qwen3-embedding-8b",
             dimensions=2560
         )
+        assert self.embed_model.dimensions is not None
+
         Settings.embed_model = self.embed_model
 
         self.qdrant_client = AsyncQdrantClient(url=config.QDRANT_STORE_URL)
         self.qdrant_sync_client = QdrantClient(url=config.QDRANT_STORE_URL)
 
-        assert self.embed_model.dimensions is not None
         if not self.qdrant_sync_client.collection_exists("user_docs"):
             self.qdrant_sync_client.create_collection(
                 collection_name="user_docs",
@@ -57,7 +57,6 @@ class DocumentHandler(BaseHandler):
             )
 
         self.vector_store = QdrantVectorStore(
-            client=self.qdrant_sync_client,
             aclient=self.qdrant_client,
             collection_name="user_docs",
         )
