@@ -1,5 +1,6 @@
 import json
 
+from langsmith import traceable
 from llama_index.core.retrievers import VectorIndexRetriever, QueryFusionRetriever
 from llama_index.core.retrievers.fusion_retriever import FUSION_MODES
 from llama_index.retrievers.bm25 import BM25Retriever
@@ -22,6 +23,7 @@ class DocumentSearcher:
         self.vector_store = vector_store
         self.qdrant_client = qdrant_client
 
+    @traceable(name="vector_search", run_type="retriever")
     async def fast_search(
         self, question: str, document_ids: list[str]
     ) -> list[NodeWithScore]:
@@ -32,6 +34,7 @@ class DocumentSearcher:
         )
         return await retriever.aretrieve(question)
 
+    @traceable(name="hybrid_search", run_type="retriever")
     async def hybrid_search(
         self, question: str, document_ids: list[str]
     ) -> list[NodeWithScore]:
@@ -82,7 +85,31 @@ class DocumentSearcher:
                 metadata=node_content.get("metadata", {}),
                 id_=str(p.id),
             ))
+    
+        return nodes
 
+    async def fetch_chunks_by_ids(self, chunk_ids: list[str]) -> list[NodeWithScore]:
+        """Retrieve specific chunks by their Qdrant point IDs."""
+        if not chunk_ids:
+            return []
+        points = await self.qdrant_client.retrieve(
+            collection_name="user_docs",
+            ids=chunk_ids,
+            with_payload=True,
+            with_vectors=False,
+        )
+        nodes = []
+        for p in points:
+            payload = p.payload or {}
+            node_content = payload.get("_node_content", "{}")
+            if isinstance(node_content, str):
+                node_content = json.loads(node_content)
+            node = TextNode(
+                text=node_content.get("text", ""),
+                metadata=node_content.get("metadata", {}),
+                id_=str(p.id),
+            )
+            nodes.append(NodeWithScore(node=node, score=1.0))
         return nodes
 
     def _make_filters(self, document_ids: list[str]) -> MetadataFilters:

@@ -25,6 +25,11 @@ GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 CEREBRAS_API_KEY = os.getenv("CEREBRAS_API_KEY", "")
 TOGETHER_API_KEY = os.getenv("TOGETHER_API_KEY", "")
 
+# LangSmith tracing
+LANGSMITH_TRACING = os.getenv("LANGSMITH_TRACING", "false").lower() == "true"
+LANGSMITH_PROJECT = os.getenv("LANGSMITH_PROJECT", "rag-ai-agent")
+LANGSMITH_API_KEY = os.getenv("LANGSMITH_API_KEY", "")
+
 # Neo4j (Graph RAG)
 NEO4J_URI = os.getenv("NEO4J_URI", "") # empty for now
 NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")

@@ -1,7 +1,6 @@
 """Centralized LLM provider with named presets over OpenAI-compatible backends."""
 
 from llama_index.llms.openai_like import OpenAILike
-from llama_index.llms.google_genai import GoogleGenAI
 import config
 
 _PROVIDERS = {
@@ -9,10 +8,9 @@ _PROVIDERS = {
         "api_base": "https://api.groq.com/openai/v1",
         "api_key": config.GROQ_API_KEY,
         "models": {
-            "router": "openai/gpt-oss-20b",
             "reasoning": "qwen/qwen3-32b",
-            "fast": "llama-3.1-8b-instant",
-            "generation": "llama-3.3-70b-versatile",
+            "fast": "openai/gpt-oss-20b",
+            "generation": "openai/gpt-oss-120b",
         },
     },
     "cerebras": {
@@ -50,7 +48,7 @@ _PROVIDERS = {
             "fast": "meta-llama/llama-3.1-8b-instruct",
             "generation": "qwen/qwen3.6-plus:free",
         },
-    }
+    },
 }
 
 _TEMPERATURES = {
@@ -60,14 +58,14 @@ _TEMPERATURES = {
 }
 
 
-def get_llm(preset: str = "fast"):
+def get_llm(preset: str = "fast") -> OpenAILike:
     """llm for a preset, model pins an openrouter model for this call only"""
     provider_name = config.LLM_PROVIDER
     provider = _PROVIDERS.get(provider_name, _PROVIDERS["open_router"])
 
     model = provider["models"].get(preset, provider["models"]["fast"])
     temperature = _TEMPERATURES.get(preset, 0.1)
-    
+
     return OpenAILike(
         model=model,
         api_base=provider["api_base"],

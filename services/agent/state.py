@@ -34,6 +34,9 @@ class AgentState:
     strategies_tried: list[str] = field(default_factory=list)
     reformulated_queries: list[str] = field(default_factory=list)
 
+    # Retrieval depth tracking
+    retrieval_depth: str = ""
+
     # Final output
     citations: list[dict] = field(default_factory=list)
 

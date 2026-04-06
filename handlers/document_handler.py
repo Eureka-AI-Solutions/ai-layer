@@ -1,4 +1,5 @@
 import asyncio
+import bisect
 import io
 import json
 
@@ -28,6 +29,8 @@ from models.events.document import DocumentDeletedEvent, DocumentCreatedEvent
 from llama_index.core import Document as LlamaDocument, Settings
 
 from models.routing_keys import RoutingKeys
+from services.ingestion.structure_parser import MarkdownStructureParser
+from services.ingestion.hierarchy_builder import HierarchyBuilder, DOC_HIERARCHY_COLLECTION
 
 
 class DocumentHandler(BaseHandler):
@@ -35,7 +38,8 @@ class DocumentHandler(BaseHandler):
 
     def __init__(self):
         self.document_converter = DocumentConverter()
-        self.document_parser = SentenceSplitter(chunk_size=1024, chunk_overlap=100)
+        self.document_splitter = SentenceSplitter(chunk_size=1024, chunk_overlap=100)
+        self.markdown_structure_parser = MarkdownStructureParser()
 
         self.embed_model = OpenAIEmbedding(
             api_base="https://openrouter.ai/api/v1",
@@ -56,7 +60,14 @@ class DocumentHandler(BaseHandler):
                 vectors_config=models.VectorParams(size=self.embed_model.dimensions, distance=models.Distance.COSINE)
             )
 
+        if not self.qdrant_sync_client.collection_exists(DOC_HIERARCHY_COLLECTION):
+            self.qdrant_sync_client.create_collection(
+                collection_name=DOC_HIERARCHY_COLLECTION,
+                vectors_config=models.VectorParams(size=self.embed_model.dimensions, distance=models.Distance.COSINE)
+            )
+
         self.vector_store = QdrantVectorStore(
+            client=self.qdrant_sync_client,
             aclient=self.qdrant_client,
             collection_name="user_docs",
         )
@@ -69,6 +80,8 @@ class DocumentHandler(BaseHandler):
 
         from services.llm_provider import get_llm
         Settings.llm = get_llm("fast")
+
+        self.hierarchy_builder = HierarchyBuilder(self.qdrant_client, self.embed_model)
 
         # Graph RAG components
         self.knowledge_graph = self._init_knowledge_graph()
@@ -96,7 +109,23 @@ class DocumentHandler(BaseHandler):
                 resp = await client.get(document.url)
                 resp.raise_for_status()
             source = DocumentStream(name=document.name, stream=io.BytesIO(resp.content))
-            md_document = self.document_converter.convert(source).document.export_to_markdown()
+            parsed_document = self.document_converter.convert(source).document
+
+            _PAGE_MARKER = "<<<PAGE_BREAK>>>"
+            md_with_markers = parsed_document.export_to_markdown(page_break_placeholder=_PAGE_MARKER)
+
+            # Build page map: list of (char_offset_in_clean_md, 1-based page_no)
+            page_map: list[tuple[int, int]] = []
+            clean_offset = 0
+            for page_idx, part in enumerate(md_with_markers.split(_PAGE_MARKER)):
+                page_map.append((clean_offset, page_idx + 1))
+                clean_offset += len(part) + 2  # +2 for the '\n\n' join separator
+
+            def _page_at(offset: int) -> int:
+                idx = bisect.bisect_right(page_map, (offset, float("inf"))) - 1
+                return page_map[max(0, idx)][1]
+
+            md_document = "\n\n".join(md_with_markers.split(_PAGE_MARKER))
             await self.api_client.update_document_status(doc_id, "processing", 40)
 
             doc = LlamaDocument(
@@ -110,10 +139,32 @@ class DocumentHandler(BaseHandler):
             # Process and index document
             nodes = await self.__insert_nodes_if_not_exist(doc)
 
+            section_roots = self.markdown_structure_parser.parse(md_document)
+            section_counters: dict[str, int] = {}
+            for node in nodes:
+                pos = md_document.find(node.text[:80].strip())
+                if pos >= 0:
+                    path = self.markdown_structure_parser.section_path(section_roots, pos)
+                    node.metadata["section_path"] = path
+                    section_counters[path] = section_counters.get(path, 0) + 1
+                    node.metadata["section_index"] = section_counters[path]
+                    node.metadata["page"] = _page_at(pos)
+
             await self.api_client.update_document_status(doc_id, "ready", 100)
 
+            # Register Section nodes in Neo4j
+            if self.knowledge_graph:
+                for path in section_counters:
+                    title = path.split(" > ")[-1] if path else document.name
+                    try:
+                        await self.knowledge_graph.add_section(doc_id, path, title)
+                    except Exception as e:
+                        print(f"[DocumentHandler] Section graph upsert failed: {e}")
+
+            # Build hierarchy summaries and graph in background
+            asyncio.create_task(self.hierarchy_builder.build(doc_id, document.name, nodes))
             if self.knowledge_graph and nodes:
-                await asyncio.create_task(self._build_graph(nodes, doc_id))
+                asyncio.create_task(self._build_graph(nodes, doc_id))
             print(f"Document {doc_id} processed successfully")
 
         except Exception as e:
@@ -129,6 +180,12 @@ class DocumentHandler(BaseHandler):
                 MetadataFilter(key="id", value=document.id)
             ])
         )
+
+        # Both trees are cleaned regardless of HIERARCHY_MODE: it may have changed since ingestion.
+        try:
+            await self.hierarchy_builder.delete_document(document.id)
+        except Exception as e:
+            print(f"[DocumentHandler] Hierarchy cleanup failed: {e}")
 
         # Clean up graph
         if self.knowledge_graph:
@@ -163,7 +220,7 @@ class DocumentHandler(BaseHandler):
 
 
         # Parse into nodes
-        nodes = self.document_parser.get_nodes_from_documents([document])
+        nodes = self.document_splitter.get_nodes_from_documents([document])
         await self.api_client.update_document_status(doc_id, "processing", 60)
 
         # Insert into vector store
@@ -186,36 +243,36 @@ class DocumentHandler(BaseHandler):
             print(f"[Graph] Extracting entities from {len(sampled)} chunks in batches of {BATCH_SIZE}")
 
             all_entities = []
+            seen_entities: set[tuple] = set()
             for i in range(0, len(sampled), BATCH_SIZE):
                 batch = sampled[i:i + BATCH_SIZE]
                 texts = [n.text for n in batch]
                 metadatas = [getattr(n, "metadata", {}) for n in batch]
+                section_path = batch[0].metadata.get("section_path") if batch else None
 
                 entities = self.entity_extractor.extract_batch(texts, metadatas)
                 all_entities.extend(entities)
 
-                if entities:
+                if entities and self.knowledge_graph:
+                    # Deduplicate within this batch before writing
+                    unique_batch: list[dict] = []
+                    for ent in entities:
+                        key = (ent["name"].lower(), ent["type"])
+                        if key not in seen_entities:
+                            seen_entities.add(key)
+                            unique_batch.append(ent)
+                    await self.knowledge_graph.add_entities(unique_batch, doc_id, section_path)
+
                     relationships = self.relationship_extractor.extract(
                         "\n\n".join(texts), entities
                     )
-                    if relationships and self.knowledge_graph:
+                    if relationships:
                         await self.knowledge_graph.add_relationships(relationships)
 
                 print(f"[Graph] Processed batch {i // BATCH_SIZE + 1}/{-(-len(sampled) // BATCH_SIZE)}")
 
             if all_entities:
-                # Deduplicate by name+type before saving
-                seen = set()
-                unique_entities = []
-                for ent in all_entities:
-                    key = (ent["name"].lower(), ent["type"])
-                    if key not in seen:
-                        seen.add(key)
-                        unique_entities.append(ent)
-
-                if self.knowledge_graph is not None:
-                    await self.knowledge_graph.add_entities(unique_entities, doc_id)
-                    print(f"[Graph] Added {len(unique_entities)} unique entities ({len(all_entities)} raw)")
+                print(f"[Graph] Added {len(seen_entities)} unique entities ({len(all_entities)} raw)")
             else:
                 print(f"[Graph] No entities found for {doc_id}")
 

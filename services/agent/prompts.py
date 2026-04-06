@@ -22,6 +22,7 @@ Title requirements:
 - 2-6 words, title case
 - Specific and descriptive (e.g. "Expense Analysis Help", "Python Debug Session")
 - No quotes, no punctuation at the end
+- Use language of recent messages
 
 Respond with ONLY the new title or the word {TITLE_UNCHANGED_CONSTANT}."""
 
@@ -75,6 +76,36 @@ Question: {question}
 
 Reply with one sub-question per line. No numbering, no bullets — just the questions."""
 
+DEPTH_DECISION_PROMPT = """You are deciding how much detail is needed to answer a question.
+
+Question: {question}
+
+Section summaries retrieved:
+{summaries}
+
+Do these summaries contain enough information to answer the question accurately?
+
+Reply with exactly one word:
+- "sufficient" — the summaries have enough detail to answer well
+- "need_chunks" — the full text is required for an accurate answer"""
+
+SECTION_SUMMARY_PROMPT = """Summarize the following section in 3-5 sentences. Capture the key facts, people, events, and concepts. Keep the same language as the source.
+
+Section title: {section_title}
+
+Content:
+{content}
+
+Summary:"""
+
+DOCUMENT_OVERVIEW_PROMPT = """
+You are given summaries of all sections from a document titled "{doc_name}". Write a comprehensive overview of the entire document in 5-8 sentences. Cover the main topics, key arguments, and overall purpose. Keep the same language as the source.
+
+Section summaries:
+{summaries}
+
+Overview:"""
+
 MAP_SUMMARIZE_PROMPT = """Summarize the following section of a document in 2-3 concise sentences. Capture the key facts, concepts, and important details. Keep the same language as the original.
 
 Section:
@@ -88,3 +119,11 @@ Section summaries:
 {summaries}
 
 Write a comprehensive yet concise description that covers all major topics, key points, and the overall purpose of the document. Structure it clearly with natural paragraphs. Keep the same language as the source material."""
+
+SUMMARY_GENERATION_PROMPT = """
+You are given with a generated overall high oveview book summary and some section summaries from the start, middle and end of the document.
+Based on the information provided give as much detailed and correct document summary as you can.
+
+High overview: {doc_summary}
+Section summaries: {section_summaries}
+"""

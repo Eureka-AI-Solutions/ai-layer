@@ -3,10 +3,12 @@ Tools the agent can invoke. Each tool is a retrieval strategy
 that returns NodeWithScore results.
 """
 
+from langsmith import traceable
 from llama_index.core.schema import NodeWithScore
 from llama_index.core.postprocessor import SentenceTransformerRerank
 
 from services.retrieval.searcher import DocumentSearcher
+from services.retrieval.hierarchical_searcher import HierarchicalSearcher
 from services.graph.graph_retriever import GraphRetriever
 from services.graph.knowledge_graph import KnowledgeGraph
 from services.agent.state import AgentState
@@ -16,10 +18,17 @@ from services.web.web_searcher import WebSearcher
 class AgentTools:
     """Wraps retrieval strategies as callable tools for the agent."""
 
-    def __init__(self, searcher: DocumentSearcher, web_searcher: WebSearcher, knowledge_graph: KnowledgeGraph | None = None):
+    def __init__(
+        self,
+        searcher: DocumentSearcher,
+        web_searcher: WebSearcher,
+        knowledge_graph: KnowledgeGraph | None = None,
+        hierarchical_searcher: HierarchicalSearcher | None = None,
+    ):
         self.searcher = searcher
         self.web_searcher = web_searcher
         self.graph_retriever = GraphRetriever(knowledge_graph) if knowledge_graph else None
+        self.hierarchical_searcher = hierarchical_searcher
 
     async def vector_search(self, state: AgentState) -> list[NodeWithScore]:
         nodes = await self.searcher.fast_search(
@@ -54,10 +63,25 @@ class AgentTools:
 
         return text_nodes
 
+    async def hierarchical_search(self, state: AgentState) -> list[NodeWithScore]:
+        """3-step hierarchical search: doc summaries -> section summaries -> chunks if needed"""
+        if not self.hierarchical_searcher:
+            return await self.hybrid_search(state)
+
+        nodes, depth = await self.hierarchical_searcher.search(
+            state.current_query, state.document_ids
+        )
+        state.retrieval_depth = depth
+
+        if not nodes:
+            # No hierarchy data yet - fall back to hybrid
+            return await self.hybrid_search(state)
+
+        return nodes
+
     async def web_search(self, state: AgentState) -> list[NodeWithScore]:
         nodes, _ = await self.web_searcher.search(state.current_query)
         return nodes
-
 
     def get_strategy_for_route(self, route: str) -> str:
         """Map a route classification to an initial retrieval strategy."""
@@ -65,10 +89,14 @@ class AgentTools:
             return "vector_search"
         if route == "web":
             return "web_search"
-        if (route == "multi_hop" or route == "comparison") and self.graph_retriever:
-            return "hybrid_graph_search"
+        if route in ("conceptual", "multi_hop", "comparison"):
+            if self.hierarchical_searcher:
+                return "hierarchical_search"
+            if self.graph_retriever and route in ("multi_hop", "comparison"):
+                return "hybrid_graph_search"
         return "hybrid_search"
 
+    @traceable(name="tool_execute", run_type="retriever")
     async def execute(self, strategy: str, state: AgentState) -> list[NodeWithScore]:
         """Execute a named strategy."""
         fn = {
@@ -76,7 +104,8 @@ class AgentTools:
             "hybrid_search": self.hybrid_search,
             "graph_search": self.graph_search,
             "hybrid_graph_search": self.hybrid_graph_search,
-            "web:": self.web_search
+            "hierarchical_search": self.hierarchical_search,
+            "web_search": self.web_search,
         }.get(strategy)
 
         if fn is None:

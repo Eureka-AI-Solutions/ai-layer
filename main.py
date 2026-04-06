@@ -2,9 +2,24 @@
 FastAPI application entry point for the AI Chat Service.
 """
 import asyncio
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+
+import config
+
+# LangSmith tracing
+if config.LANGSMITH_TRACING and config.LANGSMITH_API_KEY:
+    os.environ.setdefault("LANGCHAIN_TRACING_V2", "true")
+    os.environ.setdefault("LANGCHAIN_API_KEY", config.LANGSMITH_API_KEY)
+    os.environ.setdefault("LANGCHAIN_PROJECT", config.LANGSMITH_PROJECT)
+    print(f"[LangSmith] Tracing enabled - project '{config.LANGSMITH_PROJECT}'")
+else:
+    print("[LangSmith] Tracing disabled (set LANGSMITH_API_KEY + LANGSMITH_TRACING=true to enable)")
+
+from services.tracing import setup_tracing
+setup_tracing()
 
 from handlers.chat_message_handler import ChatMessageHandler
 from handlers.dispatcher import EventDispatcher

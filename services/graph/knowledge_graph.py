@@ -18,7 +18,22 @@ class KnowledgeGraph:
     async def close(self):
         await self.driver.close()
 
-    async def add_entities(self, entities: list[dict], document_id: str):
+    async def add_section(self, doc_id: str, section_path: str, title: str) -> None:
+        """Upsert a Section node and link it to its Document."""
+        async with self.driver.session() as session:
+            await session.run(
+                """
+                MERGE (d:Document {id: $doc_id})
+                MERGE (s:Section {path: $path, doc_id: $doc_id})
+                ON CREATE SET s.title = $title
+                MERGE (s)-[:BELONGS_TO]->(d)
+                """,
+                doc_id=doc_id,
+                path=section_path,
+                title=title,
+            )
+
+    async def add_entities(self, entities: list[dict], document_id: str, section_path: str | None = None):
         """Upsert entities into the graph, optionally linking them to a section."""
         async with self.driver.session() as session:
             for ent in entities:
@@ -39,6 +54,17 @@ class KnowledgeGraph:
                     description=ent.get("description", ""),
                     doc_id=document_id,
                 )
+                if section_path:
+                    await session.run(
+                        """
+                        MATCH (e:Entity {name: $name})
+                        MATCH (s:Section {path: $path, doc_id: $doc_id})
+                        MERGE (e)-[:MENTIONED_IN_SECTION]->(s)
+                        """,
+                        name=ent["name"],
+                        path=section_path,
+                        doc_id=document_id,
+                    )
 
     async def add_relationships(self, relationships: list[dict]):
         async with self.driver.session() as session:
@@ -64,7 +90,15 @@ class KnowledgeGraph:
     async def delete_document_entities(self, document_id: str):
         """Remove entities, sections, and document node for this document."""
         async with self.driver.session() as session:
-            # Remove MENTIONED_IN edges for this document
+            # Remove MENTIONED_IN_SECTION edges and orphaned section links
+            await session.run(
+                """
+                MATCH (s:Section {doc_id: $doc_id})
+                DETACH DELETE s
+                """,
+                doc_id=document_id,
+            )
+            # Remove MENTIONED_IN edges; delete entities with no remaining docs
             await session.run(
                 """
                 MATCH (e:Entity)-[r:MENTIONED_IN]->(d:Document {id: $doc_id})
