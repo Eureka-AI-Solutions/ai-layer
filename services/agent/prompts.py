@@ -98,7 +98,38 @@ Content:
 
 Summary:"""
 
-DOCUMENT_OVERVIEW_PROMPT = """
+# Document type classification
+CLASSIFY_DOC_TYPE_PROMPT = """Based on these section summaries from a document, classify it as one of two types:
+
+- "narrative": fiction, novel, story, memoir — has characters, plot, dialogue, story arc
+- "informational": article, report, documentation, manual, academic paper — has facts, arguments, instructions, analysis
+
+Section summaries (sample):
+{summaries_sample}
+
+Reply with ONLY one word: narrative or informational"""
+
+# ── Document overview prompts (per type) ─────────────────────────────────────
+DOCUMENT_OVERVIEW_NARRATIVE_PROMPT = """
+You are given summaries of all sections from a book titled "{doc_name}".
+
+Write a structured overview (8-12 sentences) that covers:
+1. Main characters and their relationships
+2. The central conflict or inciting incident
+3. Key turning points in the plot
+4. Supernatural, sci-fi, or unusual elements (if any)
+5. How the story resolves or ends
+6. Major themes
+
+Use ONLY information from the provided summaries. Do not invent events or details.
+Keep the same language as the source.
+
+Section summaries:
+{summaries}
+
+Overview:"""
+
+DOCUMENT_OVERVIEW_INFORMATIONAL_PROMPT = """
 You are given summaries of all sections from a document titled "{doc_name}". Write a comprehensive overview of the entire document in 5-8 sentences. Cover the main topics, key arguments, and overall purpose. Keep the same language as the source.
 
 Section summaries:
@@ -120,10 +151,43 @@ Section summaries:
 
 Write a comprehensive yet concise description that covers all major topics, key points, and the overall purpose of the document. Structure it clearly with natural paragraphs. Keep the same language as the source material."""
 
-SUMMARY_GENERATION_PROMPT = """
-You are given with a generated overall high oveview book summary and some section summaries from the start, middle and end of the document.
-Based on the information provided give as much detailed and correct document summary as you can.
+SUMMARY_GENERATION_NARRATIVE_PROMPT = """
+You are provided with a high-level overview of a book and section summaries in page order.
 
-High overview: {doc_summary}
-Section summaries: {section_summaries}
+### HIGH OVERVIEW
+{doc_summary}
+
+### SECTION SUMMARIES (in page order)
+{section_summaries}
+
+---
+Write a clear, structured summary of this book that covers:
+- The main characters and how they relate to each other
+- The central conflict that drives the story
+- Key plot turning points shown in the sections above
+- How the story develops and resolves
+
+Rules:
+- Only use facts explicitly stated in the overview or section summaries above.
+- Do not invent plot events, character actions, or details not present in the provided text.
+- Where the sections only cover part of the story, acknowledge the gaps — do not fill them with speculation.
+- Keep the same language as user question.
+"""
+
+SUMMARY_GENERATION_INFORMATIONAL_PROMPT = """
+You are provided with a high-level overview of a document and section summaries in page order.
+
+### HIGH OVERVIEW
+{doc_summary}
+
+### SECTION SUMMARIES (in page order)
+{section_summaries}
+
+---
+Write a clear, accurate summary of this document covering the main topics, key arguments, conclusions, and practical takeaways.
+
+Rules:
+- Only use facts explicitly stated in the overview or section summaries above.
+- Do not add information not present in the provided text.
+- Keep the same language as the user question.
 """

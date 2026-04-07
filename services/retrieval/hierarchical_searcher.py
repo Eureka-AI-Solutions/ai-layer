@@ -122,47 +122,53 @@ class HierarchicalSearcher:
 
         results = {}
         for zone_name, (zone_start, zone_end) in zones.items():
-            resp = await self.qdrant.scroll(
-                collection_name=DOC_HIERARCHY_COLLECTION,
-                scroll_filter=Filter(
-                    must=[
-                        FieldCondition(key="doc_id", match=MatchValue(value=doc_id)),
-                        FieldCondition(key="type", match=MatchValue(value="section")),
-                        FieldCondition(key="page_start", range=Range(gte=zone_start, lte=zone_end))
-                    ],
-                ),
-                with_payload=True,
-                with_vectors=False,
-                limit=50, 
-            )
+            all_points = []
+            offset = None
+            while True:
+                points, next_offset = await self.qdrant.scroll(
+                    collection_name=DOC_HIERARCHY_COLLECTION,
+                    scroll_filter=Filter(
+                        must=[
+                            FieldCondition(key="doc_id", match=MatchValue(value=doc_id)),
+                            FieldCondition(key="type", match=MatchValue(value="section")),
+                            FieldCondition(key="page_start", range=Range(gte=zone_start, lte=zone_end))
+                        ],
+                    ),
+                    with_payload=True,
+                    offset=offset,
+                    with_vectors=False,
+                    limit=100
+                )
+                all_points.extend(points)
 
-            points = resp[0]
-            results[zone_name] = random.sample(points, min(samples_per_zone, len(points)))
+                if next_offset is None:
+                    break
+
+                offset = next_offset
+
+            results[zone_name] = random.sample(all_points, min(samples_per_zone, len(all_points)))
         
         return results
     
     async def _get_total_pages(self, doc_id: str) -> int:
-        resp = await self.qdrant.scroll(
-        collection_name=DOC_HIERARCHY_COLLECTION,
-        scroll_filter=Filter(
-            must=[
-                FieldCondition(key="doc_id", match=MatchValue(value=doc_id)),
-                FieldCondition(key="type", match=MatchValue(value="section")),
-            ],
-        ),
-        with_payload=True,
-        with_vectors=False,
-        limit=100,
-    )
+        points, _ = await self.qdrant.scroll(
+            collection_name=DOC_HIERARCHY_COLLECTION,
+            scroll_filter=Filter(
+                must=[
+                    FieldCondition(key="doc_id", match=MatchValue(value=doc_id)),
+                    FieldCondition(key="type", match=MatchValue(value="section")),
+                ],
+            ),
+            with_payload=True,
+            with_vectors=False,
+            order_by=OrderBy(key="page_end", direction=Direction.DESC),
+            limit=1,
+        )   
 
-        points = resp[0]
-        if not points:
+        if len(points) == 0 or points[0] is None or points[0].payload is None:
             return 1
 
-        return max(
-            (p.payload["page_end"] for p in points if p.payload and "page_end" in p.payload),
-            default=1,
-        )
+        return points[0].payload["page_end"]
 
     @traceable(name="decide_depth", run_type="llm")
     async def _decide_depth(self, question: str, summaries: str) -> str:

@@ -65,6 +65,11 @@ class DocumentHandler(BaseHandler):
                 collection_name=DOC_HIERARCHY_COLLECTION,
                 vectors_config=models.VectorParams(size=self.embed_model.dimensions, distance=models.Distance.COSINE)
             )
+            self.qdrant_sync_client.create_payload_index(
+                collection_name=DOC_HIERARCHY_COLLECTION,
+                field_name="page_end",
+                field_schema=models.PayloadSchemaType.INTEGER
+            )
 
         self.vector_store = QdrantVectorStore(
             client=self.qdrant_sync_client,

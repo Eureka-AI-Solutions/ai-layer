@@ -7,7 +7,12 @@ from langsmith import traceable
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.models import Filter, FieldCondition, MatchValue, MatchAny
 
-from services.agent.prompts import MAP_SUMMARIZE_PROMPT, REDUCE_SUMMARIZE_PROMPT, SUMMARY_GENERATION_PROMPT
+from services.agent.prompts import (
+    MAP_SUMMARIZE_PROMPT,
+    REDUCE_SUMMARIZE_PROMPT,
+    SUMMARY_GENERATION_NARRATIVE_PROMPT,
+    SUMMARY_GENERATION_INFORMATIONAL_PROMPT,
+)
 from services.ingestion.hierarchy_builder import DOC_HIERARCHY_COLLECTION
 from services.llm_provider import get_llm
 import regex as re
@@ -48,24 +53,52 @@ class MapReduceSummarizer:
                 limit=1,
             )
 
-            section_list = []
+            raw_sections = []
             for doc_id in document_ids:
                 section_summaries_resp = await self.hierarchical_searcher.fetch_distributed_sections(
                     doc_id=doc_id,
+                    samples_per_zone=5,
                 )
-                for zone_points in section_summaries_resp.values():      
-                    for point in zone_points:                            
-                        summary = (point.payload or {}).get("summary", "")
-                        if summary:
-                            section_list.append(summary)
+                for zone_points in section_summaries_resp.values():
+                    for point in zone_points:
+                        payload = point.payload or {}
+                        summary = payload.get("summary", "")
+                        if not summary:
+                            continue
+                        raw_sections.append({
+                            "summary": summary,
+                            "doc_name": payload.get("doc_name", ""),
+                            "page_start": payload.get("page_start", 0),
+                            "page_end": payload.get("page_end", 0),
+                        })
+
+            raw_sections.sort(key=lambda s: (s["page_start"], s["page_end"]))
+
+            section_list = []
+            for s in raw_sections:
+                header_parts = []
+                if s["doc_name"]:
+                    header_parts.append(f"Source: {s['doc_name']}")
+                if s["page_start"] != "" and s["page_end"] != "":
+                    p_info = f"Page {s['page_start']}" if s["page_start"] == s["page_end"] else f"Pages {s['page_start']}-{s['page_end']}"
+                    header_parts.append(f"[{p_info}]")
+                header = " ".join(header_parts)
+                section_list.append(f"{header}\nSummary: {s['summary'].strip()}\n---")
 
             points, _ = doc_summary_resp
             if points:
-                summary = (points[0].payload or {}).get("summary", "")
+                payload = points[0].payload or {}
+                summary = payload.get("summary", "")
+                doc_type = payload.get("doc_type", "informational")
                 if summary:
-                    prompt = SUMMARY_GENERATION_PROMPT.format(doc_summary=summary, section_summaries="\n\n".join(section_list))
+                    prompt_template = (
+                        SUMMARY_GENERATION_NARRATIVE_PROMPT
+                        if doc_type == "narrative"
+                        else SUMMARY_GENERATION_INFORMATIONAL_PROMPT
+                    )
+                    prompt = prompt_template.format(doc_summary=summary, section_summaries="\n\n\n".join(section_list))
                     result = (await self.generation_llm.acomplete(prompt=prompt)).text.strip()
-                    print(f"[Summarizer] Generating from cached hierarchy overview for {document_ids}")
+                    print(f"[Summarizer] Generating from cached hierarchy overview ({doc_type}) for {document_ids}")
                     return self._yield_text(strip_think_tag(result))
         except Exception as e:
             print(f"[Summarizer] Hierarchy lookup failed, falling back to map-reduce: {e}")
