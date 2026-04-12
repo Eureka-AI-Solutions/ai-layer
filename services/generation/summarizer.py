@@ -6,6 +6,7 @@ from typing import AsyncGenerator
 from langsmith import traceable
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.models import Filter, FieldCondition, MatchValue, MatchAny
+from llama_index.core.schema import TextNode, NodeWithScore
 
 from services.agent.prompts import (
     MAP_SUMMARIZE_PROMPT,
@@ -13,34 +14,80 @@ from services.agent.prompts import (
     SUMMARY_GENERATION_NARRATIVE_PROMPT,
     SUMMARY_GENERATION_INFORMATIONAL_PROMPT,
 )
+from services.agent.state import AgentState
 from services.ingestion.hierarchy_builder import DOC_HIERARCHY_COLLECTION
 from services.llm_provider import get_llm
 import regex as re
 
 from services.retrieval.hierarchical_searcher import HierarchicalSearcher
+from services.retrieval.searcher import DocumentSearcher
 from services.utils import strip_think_tag
 
 MAX_SAMPLE_CHUNKS = 30
 BATCH_SIZE = 3
 
 
-class MapReduceSummarizer:
+class Summarizer:
 
-    def __init__(self, hierarchical_searcher: HierarchicalSearcher, qdrant_client: AsyncQdrantClient | None = None):
+    def __init__(self, hierarchical_searcher: HierarchicalSearcher, fast_searcher: DocumentSearcher, qdrant_client: AsyncQdrantClient | None = None):
         self.map_llm = get_llm("fast")
         self.reduce_llm = get_llm("reasoning")
         self.generation_llm = get_llm("generation")
         self.qdrant_client = qdrant_client
         self.hierarchical_searcher = hierarchical_searcher
+        self.fast_searcher = fast_searcher
+
+    @traceable(name="global_summary", run_type="chain")
+    async def handle_global_summary(
+        self, state: AgentState
+    ) -> tuple[list[NodeWithScore], list[dict]]:
+        """
+        Map-reduce summarization path.
+        Bypasses normal retrieval: fetches ALL chunks for the document(s)
+        and runs map-reduce summarization.
+        """
+        print(f"[Agent] Global summary for {len(state.document_ids)} document(s)")
+
+        # The document overview plus section summaries sampled across the whole document
+        nodes = await self._summarize_from_hierarchy(
+            document_ids=state.document_ids,
+        )
+
+        # Build citations from a small sample (don't fetch all chunks for hierarchy path)
+        sample_nodes = await self.fast_searcher.fast_search(state.question, state.document_ids)
+        doc_name = "Document"
+        citations = []
+        seen: set[str] = set()
+        for i, node in enumerate(sample_nodes[:5]):
+            n = node.node if hasattr(node, "node") else node
+            meta = getattr(n, "metadata", {})
+            doc_id = meta.get("id", "")
+            if doc_id in seen:
+                continue
+            seen.add(doc_id)
+            doc_name = meta.get("name", doc_name)
+            citations.append({
+                "document_id": doc_id,
+                "document_name": doc_name,
+                "chunk_content": getattr(n, "text", "")[:500],
+                "chunk_index": i,
+                "total_chunks": len(sample_nodes),
+                "relevance_score": node.score or 1.0,
+                "position": i,
+            })
+        return nodes, citations 
+
+
+
 
     @traceable(name="summarize_from_hierarchy", run_type="chain")
-    async def summarize_from_hierarchy(
+    async def _summarize_from_hierarchy(
         self,
         document_ids: list[str],
-    ) -> AsyncGenerator[str, None] | None:
-        """Return a pre-built document overview stream from doc_hierarchy, or None on miss."""
+    ) -> list[NodeWithScore]:
+        """overview plus section summaries as citable nodes"""
         if not self.qdrant_client:
-            return None
+            return []
         try:
             doc_summary_resp = await self.qdrant_client.scroll(
                 collection_name=DOC_HIERARCHY_COLLECTION,
@@ -86,23 +133,15 @@ class MapReduceSummarizer:
                 section_list.append(f"{header}\nSummary: {s['summary'].strip()}\n---")
 
             points, _ = doc_summary_resp
-            if points:
-                payload = points[0].payload or {}
-                summary = payload.get("summary", "")
-                doc_type = payload.get("doc_type", "informational")
-                if summary:
-                    prompt_template = (
-                        SUMMARY_GENERATION_NARRATIVE_PROMPT
-                        if doc_type == "narrative"
-                        else SUMMARY_GENERATION_INFORMATIONAL_PROMPT
-                    )
-                    prompt = prompt_template.format(doc_summary=summary, section_summaries="\n\n\n".join(section_list))
-                    result = (await self.generation_llm.acomplete(prompt=prompt)).text.strip()
-                    print(f"[Summarizer] Generating from cached hierarchy overview ({doc_type}) for {document_ids}")
-                    return self._yield_text(strip_think_tag(result))
+            nodes = []
+
+            for point in points:
+                score = 1.0 / (1.0 + point["distance"] * 0.3) # type: ignore
+                nodes.append(NodeWithScore(node=TextNode(point), score=score))
+            return nodes
         except Exception as e:
             print(f"[Summarizer] Hierarchy lookup failed, falling back to map-reduce: {e}")
-        return None
+        return []
 
     @staticmethod
     async def _yield_text(text: str) -> AsyncGenerator[str, None]:

@@ -30,7 +30,7 @@ class AgentState:
 
     # Loop control
     iteration: int = 0
-    max_iterations: int = 3
+    max_iterations: int = 5
     strategies_tried: list[str] = field(default_factory=list)
     reformulated_queries: list[str] = field(default_factory=list)
 

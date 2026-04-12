@@ -19,17 +19,17 @@ from services.agent.prompts import (
 from services.retrieval.searcher import DocumentSearcher
 from services.retrieval.hierarchical_searcher import HierarchicalSearcher
 from services.generation.generator import AnswerGenerator
-from services.generation.summarizer import MapReduceSummarizer
+from services.generation.summarizer import Summarizer
 from services.web.web_searcher import WebSearcher
 from services.graph.knowledge_graph import KnowledgeGraph
 from services.llm_provider import get_llm
 
 
-VALID_ROUTES = ("factual", "conceptual", "multi_hop", "comparison", "global_summary", "out_of_scope", "web")
+VALID_ROUTES = ("conversational", "factual", "conceptual", "multi_hop", "comparison", "summarization", "web")
 CRAG_VERDICTS = ("correct", "ambiguous", "incorrect")
 
 # Strategy fallback order - hierarchical first, then progressively broader
-FALLBACK_STRATEGIES = ["hierarchical_search", "hybrid_search", "vector_search", "web"]
+FALLBACK_STRATEGIES = ["hierarchical_search", "hybrid_search", "vector_search", "global_summary" "web_search"]
 GRAPH_STRATEGIES = ["hybrid_graph_search", "graph_search"]
 
 
@@ -67,14 +67,25 @@ class AgentExecutor:
             embed_model=_embed,
             searcher=self.searcher,
         )
+        self.summarizer = Summarizer(
+            hierarchical_searcher=self.hierarchical_searcher,
+            fast_searcher=self.searcher,
+            qdrant_client=qdrant_client
+        )
+
 
         self.tools = AgentTools(
             searcher=self.searcher,
             web_searcher=self.web_searcher,
             knowledge_graph=knowledge_graph,
             hierarchical_searcher=self.hierarchical_searcher,
+            summarizer=self.summarizer
         )
-        self.summarizer = MapReduceSummarizer(qdrant_client=qdrant_client, hierarchical_searcher=self.hierarchical_searcher)
+        self.summarizer = Summarizer(
+            qdrant_client=qdrant_client,
+            hierarchical_searcher=self.hierarchical_searcher,
+            fast_searcher=self.searcher
+        )
         self.api_client = api_client
 
     async def run_stream(
@@ -114,21 +125,16 @@ class AgentExecutor:
             return await self._stream_from_web_search(state)
 
         await self._emit_step("Analyzing your question")
-        plan = await self._plan(state)
 
-        if plan["action"] == "web":
-            await self._emit_step("Searching the web")
-            return await self._stream_from_web_search(state)
+        await self._plan(state)
 
-        if plan["action"] == "global_summary":
-            await self._emit_step("Summarizing documents")
-            return await self._handle_global_summary(state)
+        if state.strategy != "direct_answer":
+            if not state.nodes:
+                await self._emit_step("Searching the web")
+                return await self._stream_from_web_search(state)
 
-        if not state.nodes:
-            await self._emit_step("Searching the web")
-            return await self._stream_from_web_search(state)
+            state.citations = self.generator.build_citations(state.nodes)
 
-        state.citations = self.generator.build_citations(state.nodes)
         await self._emit_step("Generating response")
         return self._stream_response(state), state.citations
     
@@ -140,7 +146,6 @@ class AgentExecutor:
             TITLE_UNCHANGED_CONSTANT=TITLE_UNCHANGED_CONSTANT
         )
         result = (await self.fast_llm.acomplete(prompt)).text.strip()
-        print("LATEST MESSAGES: ", latest_messages)
         print("RESULT OF UPDATING CHAT TITLE", result)
         
         if result == TITLE_UNCHANGED_CONSTANT or result == curr_title:
@@ -158,15 +163,12 @@ class AgentExecutor:
             )
 
     @traceable(name="plan", run_type="chain")
-    async def _plan(self, state: AgentState) -> dict:
+    async def _plan(self, state: AgentState):
         """Route + retrieve. Returns a dict describing the action taken."""
         await self._route(state)
 
-        if state.route in ("out_of_scope", "web_search"):
-            return {"action": "web", "route": state.route}
-
-        if state.route == "global_summary":
-            return {"action": "global_summary", "route": state.route}
+        if state.strategy == "direct_answer":
+            return
 
         strategy_labels = {
             "vector_search": "Searching documents",
@@ -174,15 +176,14 @@ class AgentExecutor:
             "graph_search": "Searching knowledge graph",
             "hybrid_graph_search": "Searching documents and knowledge graph",
             "hierarchical_search": "Scanning document structure",
+            "global_summary": "Summarazing documents",
+            "web_search": "Searching web"
         }
 
         while state.has_budget:
             state.iteration += 1
             print(f"[Agent] Iteration {state.iteration}/{state.max_iterations}, "
                   f"strategy={state.strategy}, query={state.current_query[:80]}")
-
-            if state.strategy == "web_search":
-                return {"action": "web", "route": state.route}
 
             await self._emit_step(strategy_labels.get(state.strategy, "Retrieving context"))
             nodes = await self.tools.execute(state.strategy, state)
@@ -200,15 +201,6 @@ class AgentExecutor:
             else:
                 break
 
-        return {
-            "action": "generate",
-            "route": state.route,
-            "strategy": state.strategy,
-            "strategies_tried": state.strategies_tried,
-            "nodes_retrieved": len(state.nodes),
-            "retrieval_depth": state.retrieval_depth,
-        }
-
     @traceable(name="route", run_type="llm")
     async def _route(self, state: AgentState) -> dict:
         """classify the query and pick the first strategy, a pin overrides it"""
@@ -218,59 +210,6 @@ class AgentExecutor:
         state.strategy = self.tools.get_strategy_for_route(state.route)
         print(f"[Agent] Route: {state.route}, strategy: {state.strategy}")
         return {"route": state.route, "strategy": state.strategy}
-
-    @traceable(name="global_summary", run_type="chain")
-    async def _handle_global_summary(
-        self, state: AgentState
-    ) -> tuple[AsyncGenerator[str, None], list[dict]]:
-        """Map-reduce summarization path."""
-        print(f"[Agent] Global summary for {len(state.document_ids)} document(s)")
-
-        # Try hierarchy first
-        stream = await self.summarizer.summarize_from_hierarchy(
-            document_ids=state.document_ids,
-        )
-
-        # Build citations from a small sample (don't fetch all chunks for hierarchy path)
-        sample_nodes = await self.searcher.fast_search(state.question, state.document_ids)
-        doc_name = "Document"
-        citations = []
-        seen: set[str] = set()
-        for i, node in enumerate(sample_nodes[:5]):
-            n = node.node if hasattr(node, "node") else node
-            meta = getattr(n, "metadata", {})
-            doc_id = meta.get("id", "")
-            if doc_id in seen:
-                continue
-            seen.add(doc_id)
-            doc_name = meta.get("name", doc_name)
-            citations.append({
-                "document_id": doc_id,
-                "document_name": doc_name,
-                "chunk_content": getattr(n, "text", "")[:500],
-                "chunk_index": i,
-                "total_chunks": len(sample_nodes),
-                "relevance_score": node.score or 1.0,
-                "position": i,
-            })
-
-        # If hierarchy miss, re-run with actual nodes for map-reduce
-        if stream is None:
-            all_nodes = await self.searcher.fetch_all_nodes(state.document_ids)
-            if not all_nodes:
-                async def no_content():
-                    yield "No content found for the selected document(s)."
-                return no_content(), []
-            print(f"[Agent] Map-reduce fallback over {len(all_nodes)} chunks for '{doc_name}'")
-            stream = self.summarizer.summarize_stream(all_nodes, doc_name)
-
-        async def stream_response():
-            full_text = ""
-            async for chunk in stream:
-                full_text += chunk
-                yield chunk
-
-        return stream_response(), citations
 
     @traceable(name="crag_evaluate", run_type="llm")
     async def _crag_evaluate(self, state: AgentState):

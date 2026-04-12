@@ -7,6 +7,7 @@ from langsmith import traceable
 from llama_index.core.schema import NodeWithScore
 from llama_index.core.postprocessor import SentenceTransformerRerank
 
+from services.generation.summarizer import Summarizer
 from services.retrieval.searcher import DocumentSearcher
 from services.retrieval.hierarchical_searcher import HierarchicalSearcher
 from services.graph.graph_retriever import GraphRetriever
@@ -22,6 +23,7 @@ class AgentTools:
         self,
         searcher: DocumentSearcher,
         web_searcher: WebSearcher,
+        summarizer: Summarizer,
         knowledge_graph: KnowledgeGraph | None = None,
         hierarchical_searcher: HierarchicalSearcher | None = None,
     ):
@@ -29,6 +31,7 @@ class AgentTools:
         self.web_searcher = web_searcher
         self.graph_retriever = GraphRetriever(knowledge_graph) if knowledge_graph else None
         self.hierarchical_searcher = hierarchical_searcher
+        self.summarizer = summarizer
 
     async def vector_search(self, state: AgentState) -> list[NodeWithScore]:
         nodes = await self.searcher.fast_search(
@@ -82,13 +85,21 @@ class AgentTools:
     async def web_search(self, state: AgentState) -> list[NodeWithScore]:
         nodes, _ = await self.web_searcher.search(state.current_query)
         return nodes
+    
+    async def summarization(self, state: AgentState) -> list[NodeWithScore]:
+        nodes, _ = await self.summarizer.handle_global_summary(state)
+        return nodes
 
     def get_strategy_for_route(self, route: str) -> str:
         """Map a route classification to an initial retrieval strategy."""
+        if route == "conversational":
+            return "direct_answer"
         if route == "factual":
             return "vector_search"
         if route == "web":
             return "web_search"
+        if route == "summarization":
+            return "global_summary"
         if route in ("conceptual", "multi_hop", "comparison"):
             if self.hierarchical_searcher:
                 return "hierarchical_search"
@@ -105,6 +116,7 @@ class AgentTools:
             "graph_search": self.graph_search,
             "hybrid_graph_search": self.hybrid_graph_search,
             "hierarchical_search": self.hierarchical_search,
+            "global_summary": self.summarization,
             "web_search": self.web_search,
         }.get(strategy)
 

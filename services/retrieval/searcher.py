@@ -46,6 +46,8 @@ class DocumentSearcher:
             filters=self._make_filters(document_ids),
         )
 
+        print("NODES:", all_nodes)
+
         bm25_retriever = BM25Retriever.from_defaults(
             nodes=all_nodes,
             similarity_top_k=10,

@@ -30,17 +30,17 @@ ROUTE_PROMPT = """
 Classify this question into exactly one category.
 
 Categories:
+- "conversational": simple conversation message like greeting, gratitude, etc. Everything that does not require web or documents lookup
 - "factual": specific fact, date, name, definition, single lookup
 - "web": specific web, real-world data, date, name, definition.
 - "conceptual": explanation of a concept, mechanism, or process
 - "multi_hop": requires connecting information from multiple places
 - "comparison": comparing, contrasting, or ranking multiple things
-- "global_summary": asking to describe, summarize, or give an overview of the entire document (e.g. "describe this document", "what is this about", "summarize everything", "what topics does this cover")
-- "out_of_scope": unrelated to any uploaded documents or documents dont have any knowledge about the question asked
+- "summarization": asking to describe, summarize, or give an overview of the entire document (e.g. "describe this document", "what is this about", "summarize everything", "what topics does this cover")
 
 Question: {question}
 
-Reply with ONLY one word from: factual, conceptual, multi_hop, comparison, global_summary, out_of_scope"""
+Reply with ONLY one word from: factual, web, conceptual, multi_hop, comparison, summarization, conversational"""
 
 CRAG_EVAL_PROMPT = """
 You are a relevance evaluator. Given a question and retrieved text chunks, score how well the chunks answer the question.
