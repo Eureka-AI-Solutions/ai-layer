@@ -91,6 +91,11 @@ Reply with exactly one word:
 
 SECTION_SUMMARY_PROMPT = """Summarize the following section in 3-5 sentences. Capture the key facts, people, events, and concepts. Keep the same language as the source.
 
+The first time you name a person, state how the section identifies them (their role,
+job, or relationship to someone else) if — and only if — the section says so.
+Never guess a relationship: these summaries are later combined without the source
+text, so an invented "brother" or "friend" here becomes a permanent factual error.
+
 Section title: {section_title}
 
 Content:
@@ -122,6 +127,14 @@ Write a structured overview (8-12 sentences) that covers:
 6. Major themes
 
 Use ONLY information from the provided summaries. Do not invent events or details.
+
+Relationships are the easiest thing to get wrong when merging summaries. State a
+relationship (brother, sister, fiancé, friend, parent, colleague) ONLY if one of
+the summaries below says it. If the summaries never say how two people are
+connected, name them without a relationship — "Іллю" not "брата Рути Іллю".
+The same applies to jobs and titles.
+
+The summaries are given in document order — keep events in that order.
 Keep the same language as the source.
 
 Section summaries:
