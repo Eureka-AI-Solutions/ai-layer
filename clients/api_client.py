@@ -47,6 +47,21 @@ class APIClient:
                 print(f"Failed to update document status: {e}")
                 return False
 
+    async def save_document_content(self, document_id: str, content: str) -> bool:
+        """offsets in citations index into this exact string"""
+        async with httpx.AsyncClient() as client:
+            try:
+                response = await client.post(
+                    f"{self.base_url}/document/content",
+                    json={"document_id": document_id, "content": content},
+                    headers=self.headers,
+                    timeout=60.0,
+                )
+                return response.status_code == 200
+            except Exception as e:
+                print(f"Failed to save document content: {e}")
+                return False
+
     async def send_step(
         self,
         message_id: str,

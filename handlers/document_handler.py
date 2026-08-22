@@ -2,6 +2,7 @@ import asyncio
 import bisect
 import io
 import json
+import traceback
 
 import httpx
 from docling.document_converter import DocumentConverter
@@ -37,6 +38,8 @@ class DocumentHandler(BaseHandler):
     handles_events = [RoutingKeys.DOCUMENT_CREATED, RoutingKeys.DOCUMENT_DELETED]
 
     def __init__(self):
+        # Strong refs to detached tasks so the event loop can't GC them mid-flight.
+        self._background_tasks: set[asyncio.Task] = set()
         self.document_converter = DocumentConverter()
         self.document_splitter = SentenceSplitter(chunk_size=1024, chunk_overlap=100)
         self.markdown_structure_parser = MarkdownStructureParser()
@@ -113,24 +116,39 @@ class DocumentHandler(BaseHandler):
             async with httpx.AsyncClient() as client:
                 resp = await client.get(document.url)
                 resp.raise_for_status()
-            source = DocumentStream(name=document.name, stream=io.BytesIO(resp.content))
-            parsed_document = self.document_converter.convert(source).document
-
-            _PAGE_MARKER = "<<<PAGE_BREAK>>>"
-            md_with_markers = parsed_document.export_to_markdown(page_break_placeholder=_PAGE_MARKER)
+            # docling has no plain-text reader; .txt/.md are used as markdown directly.
+            name_lower = (document.name or "").lower()
+            is_plain_text = name_lower.endswith((".txt", ".md", ".markdown", ".text"))
 
             # Build page map: list of (char_offset_in_clean_md, 1-based page_no)
             page_map: list[tuple[int, int]] = []
-            clean_offset = 0
-            for page_idx, part in enumerate(md_with_markers.split(_PAGE_MARKER)):
-                page_map.append((clean_offset, page_idx + 1))
-                clean_offset += len(part) + 2  # +2 for the '\n\n' join separator
 
-            def _page_at(offset: int) -> int:
-                idx = bisect.bisect_right(page_map, (offset, float("inf"))) - 1
-                return page_map[max(0, idx)][1]
+            if is_plain_text:
+                md_document = resp.content.decode("utf-8", errors="replace")
+                page_map.append((0, 1))
 
-            md_document = "\n\n".join(md_with_markers.split(_PAGE_MARKER))
+                def _page_at(offset: int) -> int:
+                    return 1
+            else:
+                source = DocumentStream(name=document.name, stream=io.BytesIO(resp.content))
+                parsed_document = self.document_converter.convert(source).document
+
+                _PAGE_MARKER = "<<<PAGE_BREAK>>>"
+                md_with_markers = parsed_document.export_to_markdown(page_break_placeholder=_PAGE_MARKER)
+
+                clean_offset = 0
+                for page_idx, part in enumerate(md_with_markers.split(_PAGE_MARKER)):
+                    page_map.append((clean_offset, page_idx + 1))
+                    clean_offset += len(part) + 2  # +2 for the '\n\n' join separator
+
+                def _page_at(offset: int) -> int:
+                    idx = bisect.bisect_right(page_map, (offset, float("inf"))) - 1
+                    return page_map[max(0, idx)][1]
+
+                md_document = "\n\n".join(md_with_markers.split(_PAGE_MARKER))
+
+            # the dashboard highlights citations by offsets into this exact string
+            await self.api_client.save_document_content(doc_id, md_document)
             await self.api_client.update_document_status(doc_id, "processing", 40)
 
             doc = LlamaDocument(
@@ -141,19 +159,15 @@ class DocumentHandler(BaseHandler):
                     "ext": document.ext
                 })
 
-            # Process and index document
-            nodes = await self.__insert_nodes_if_not_exist(doc)
-
-            section_roots = self.markdown_structure_parser.parse(md_document)
-            section_counters: dict[str, int] = {}
-            for node in nodes:
-                pos = md_document.find(node.text[:80].strip())
-                if pos >= 0:
-                    path = self.markdown_structure_parser.section_path(section_roots, pos)
-                    node.metadata["section_path"] = path
-                    section_counters[path] = section_counters.get(path, 0) + 1
-                    node.metadata["section_index"] = section_counters[path]
-                    node.metadata["page"] = _page_at(pos)
+            # tag before indexing, otherwise the metadata never reaches qdrant
+            nodes = await self.__insert_nodes_if_not_exist(
+                doc,
+                tag_nodes=lambda ns: self.__tag_nodes(ns, md_document, _page_at),
+            )
+            section_counters = {
+                n.metadata["section_path"]: n.metadata.get("section_index", 1)
+                for n in nodes if n.metadata.get("section_path")
+            }
 
             await self.api_client.update_document_status(doc_id, "ready", 100)
 
@@ -166,10 +180,15 @@ class DocumentHandler(BaseHandler):
                     except Exception as e:
                         print(f"[DocumentHandler] Section graph upsert failed: {e}")
 
-            # Build hierarchy summaries and graph in background
-            asyncio.create_task(self.hierarchy_builder.build(doc_id, document.name, nodes))
+            # trees build in the background, the document stays summarizing until they finish
+            self._spawn_background(
+                self.hierarchy_builder.build(doc_id, document.name, nodes),
+                f"hierarchy build for {doc_id}",
+            )
             if self.knowledge_graph and nodes:
-                asyncio.create_task(self._build_graph(nodes, doc_id))
+                self._spawn_background(
+                    self._build_graph(nodes, doc_id), f"graph build for {doc_id}"
+                )
             print(f"Document {doc_id} processed successfully")
 
         except Exception as e:
@@ -199,7 +218,50 @@ class DocumentHandler(BaseHandler):
             except Exception as e:
                 print(f"[DocumentHandler] Graph cleanup failed: {e}")
 
-    async def __insert_nodes_if_not_exist(self, document: LlamaDocument) -> list:
+    def _spawn_background(self, coro, label: str) -> None:
+        """Run a coroutine detached, but surface its failure instead of dropping it."""
+        task = asyncio.create_task(coro)
+        self._background_tasks.add(task)
+
+        def _done(t: asyncio.Task):
+            self._background_tasks.discard(t)
+            if t.cancelled():
+                return
+            exc = t.exception()
+            if exc:
+                print(f"[DocumentHandler] {label} failed: {exc!r}")
+                traceback.print_exception(type(exc), exc, exc.__traceback__)
+
+        task.add_done_callback(_done)
+
+    def __tag_nodes(self, nodes: list, md_document: str, page_at) -> None:
+        """attach section path, page and char offsets to each chunk"""
+        section_roots = self.markdown_structure_parser.parse(md_document)
+        section_counters: dict[str, int] = {}
+
+        for node in nodes:
+            # SentenceSplitter records offsets, other parsers need a text probe
+            pos = node.start_char_idx
+            if pos is None:
+                probe = node.text[:80].strip()
+                pos = md_document.find(probe) if probe else -1
+            if pos is None or pos < 0:
+                continue
+
+            end = node.end_char_idx
+            if end is None or end <= pos:
+                end = pos + len(node.text)
+
+            path = self.markdown_structure_parser.section_path(section_roots, pos)
+            section_counters[path] = section_counters.get(path, 0) + 1
+
+            node.metadata["section_path"] = path
+            node.metadata["section_index"] = section_counters[path]
+            node.metadata["page"] = page_at(pos)
+            node.metadata["start_char"] = pos
+            node.metadata["end_char"] = end
+
+    async def __insert_nodes_if_not_exist(self, document: LlamaDocument, tag_nodes=None) -> list:
         doc_id = document.metadata["id"]
         points, _ = await self.qdrant_client.scroll(
             collection_name="user_docs",
@@ -227,6 +289,9 @@ class DocumentHandler(BaseHandler):
         # Parse into nodes
         nodes = self.document_splitter.get_nodes_from_documents([document])
         await self.api_client.update_document_status(doc_id, "processing", 60)
+
+        if tag_nodes:
+            tag_nodes(nodes)
 
         # Insert into vector store
         self.index.insert_nodes(nodes)
