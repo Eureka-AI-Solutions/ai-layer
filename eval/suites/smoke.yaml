@@ -1,0 +1,19 @@
+document:
+  name: eureka_test.txt
+  title: RAG smoke-test document
+  language: en
+
+questions:
+  - id: capital
+    question: What is the capital of France according to the document?
+    evidence_terms: [capital, France, Paris]
+    must_include:
+      - Paris is the capital of France
+    must_not_claim:
+      - The capital of France is Lyon
+
+  - id: rag_definition
+    question: What does the document say RAG combines?
+    evidence_terms: [RAG, search, language models]
+    must_include:
+      - RAG combines search with large language models
