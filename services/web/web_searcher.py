@@ -22,22 +22,23 @@ class WebSearcher:
         Search the web. Returns list of results with:
         - title, url, content, score
         """
+        # Every return has to be a (nodes, citations) pair; callers unpack it.
         if not self.client:
             print("[WebSearch] No TAVILY API configured, skipping web search")
-            return []
+            return [], []
 
         response = self.client.search(
             query=query,
             search_depth="advanced"
         )
-        if not response["results"]:
-            return []
+        results = response.get("results") or []
+        if not results:
+            return [], []
 
-        if len(response["results"]) > max_results:
-            return response["results"][:max_results]
+        results = results[:max_results]
 
-        nodes = web_results_to_nodes(response["results"])
-        citations = build_web_citations(response["results"])
+        nodes = web_results_to_nodes(results)
+        citations = build_web_citations(results)
 
         return nodes, citations
 
