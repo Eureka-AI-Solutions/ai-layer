@@ -50,7 +50,7 @@ class HierarchyBuilder:
             path = node.metadata.get("section_path", "")
             by_section[path].append(node)
 
-        section_summaries: list[tuple[str, str, list[str], int, int]] = []  # (path, summary, chunk_ids, page_start, page_end)
+        section_summaries: list[tuple[str, str, list[str], int, int, int, int]] = []
 
         for path, section_nodes in by_section.items():
             # Split oversized sections into page-based windows
@@ -69,8 +69,15 @@ class HierarchyBuilder:
                 page_start = min(pages) if pages else 0
                 page_end = max(pages) if pages else 0
 
+                starts = [n.metadata.get("start_char") for n in sub_nodes if n.metadata.get("start_char") is not None]
+                ends = [n.metadata.get("end_char") for n in sub_nodes if n.metadata.get("end_char") is not None]
+                start_char = min(starts) if starts else -1
+                end_char = max(ends) if ends else -1
+
                 summary = await self._summarize_section(title, content)
-                section_summaries.append((sub_path, summary, chunk_ids, page_start, page_end))
+                section_summaries.append(
+                    (sub_path, summary, chunk_ids, page_start, page_end, start_char, end_char)
+                )
 
         # ── Classify document type ────────────────────────────────────────────
         doc_type = await self._classify_doc_type(section_summaries)
@@ -86,7 +93,7 @@ class HierarchyBuilder:
         # Embed and upsert
         points: list[PointStruct] = []
 
-        for path, summary, chunk_ids, page_start, page_end in section_summaries:
+        for path, summary, chunk_ids, page_start, page_end, start_char, end_char in section_summaries:
             embedding = await self.embed_model.aget_text_embedding(summary)
             points.append(PointStruct(
                 id=str(uuid.uuid4()),
@@ -101,12 +108,15 @@ class HierarchyBuilder:
                     "child_chunk_ids": chunk_ids,
                     "page_start": page_start,
                     "page_end": page_end,
+                    "start_char": start_char,
+                    "end_char": end_char,
                 },
             ))
 
         doc_embedding = await self.embed_model.aget_text_embedding(doc_overview)
         all_chunk_ids = [n.node_id for n in nodes]
         all_pages = [n.metadata.get("page") for n in nodes if n.metadata.get("page")]
+        all_ends = [n.metadata.get("end_char") for n in nodes if n.metadata.get("end_char") is not None]
         points.append(PointStruct(
             id=str(uuid.uuid4()),
             vector=doc_embedding,
@@ -121,6 +131,8 @@ class HierarchyBuilder:
                 "child_chunk_ids": all_chunk_ids,
                 "page_start": min(all_pages) if all_pages else 0,
                 "page_end": max(all_pages) if all_pages else 0,
+                "start_char": 0,
+                "end_char": max(all_ends) if all_ends else -1,
             },
         ))
 
@@ -189,7 +201,7 @@ class HierarchyBuilder:
 
     async def _classify_doc_type(
         self,
-        section_summaries: list[tuple[str, str, list[str], int, int]],
+        section_summaries: list[tuple[str, str, list[str], int, int, int, int]],
     ) -> str:
         """Classify document as 'narrative' or 'informational' from a sample of section summaries."""
         sample = section_summaries[:10]

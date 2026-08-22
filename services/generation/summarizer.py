@@ -1,6 +1,7 @@
 """whole-document summaries for global_summary queries"""
 
 import asyncio
+import traceback
 from typing import AsyncGenerator
 
 from langsmith import traceable
@@ -11,8 +12,6 @@ from llama_index.core.schema import TextNode, NodeWithScore
 from services.agent.prompts import (
     MAP_SUMMARIZE_PROMPT,
     REDUCE_SUMMARIZE_PROMPT,
-    SUMMARY_GENERATION_NARRATIVE_PROMPT,
-    SUMMARY_GENERATION_INFORMATIONAL_PROMPT,
 )
 from services.agent.state import AgentState
 from services.ingestion.hierarchy_builder import DOC_HIERARCHY_COLLECTION
@@ -21,7 +20,6 @@ import regex as re
 
 from services.retrieval.hierarchical_searcher import HierarchicalSearcher
 from services.retrieval.searcher import DocumentSearcher
-from services.utils import strip_think_tag
 
 MAX_SAMPLE_CHUNKS = 30
 BATCH_SIZE = 3
@@ -49,36 +47,56 @@ class Summarizer:
         print(f"[Agent] Global summary for {len(state.document_ids)} document(s)")
 
         # The document overview plus section summaries sampled across the whole document
-        nodes = await self._summarize_from_hierarchy(
-            document_ids=state.document_ids,
-        )
+        nodes = await self._summarize_from_hierarchy(document_ids=state.document_ids)
 
-        # Build citations from a small sample (don't fetch all chunks for hierarchy path)
-        sample_nodes = await self.fast_searcher.fast_search(state.question, state.document_ids)
-        doc_name = "Document"
+        if not nodes:
+            # no hierarchy yet, summarise an even sample of chunks instead
+            nodes = await self._sample_chunks_for_summary(state.document_ids)
+
+        return nodes, self.build_citations(nodes)
+
+    @staticmethod
+    def build_citations(nodes: list[NodeWithScore]) -> list[dict]:
+        """Citations that point at the span each summary was derived from"""
         citations = []
-        seen: set[str] = set()
-        for i, node in enumerate(sample_nodes[:5]):
+        for i, node in enumerate(nodes):
             n = node.node if hasattr(node, "node") else node
-            meta = getattr(n, "metadata", {})
-            doc_id = meta.get("id", "")
-            if doc_id in seen:
-                continue
-            seen.add(doc_id)
-            doc_name = meta.get("name", doc_name)
+            meta = getattr(n, "metadata", {}) or {}
+            start, end = meta.get("start_char"), meta.get("end_char")
+            if start is None or end is None or end <= start:
+                start = end = None
+
             citations.append({
-                "document_id": doc_id,
-                "document_name": doc_name,
-                "chunk_content": getattr(n, "text", "")[:500],
+                "document_id": meta.get("id", ""),
+                "document_name": meta.get("name", "Document"),
+                "chunk_content": getattr(n, "text", ""),
                 "chunk_index": i,
-                "total_chunks": len(sample_nodes),
-                "relevance_score": node.score or 1.0,
+                "total_chunks": len(nodes),
+                "relevance_score": float(node.score or 1.0),
                 "position": i,
+                "chunk_id": getattr(n, "node_id", "") or "",
+                "start_char": start,
+                "end_char": end,
+                "page": int(meta.get("page") or 0),
+                "section_path": meta.get("section_path", "") or "",
             })
-        return nodes, citations 
+        return citations
 
+    async def _sample_chunks_for_summary(self, document_ids: list[str]) -> list[NodeWithScore]:
+        """Evenly spaced chunks across the document(s), as a hierarchy-less fallback."""
+        all_nodes = await self.fast_searcher.fetch_all_nodes(document_ids)
+        if not all_nodes:
+            return []
 
-
+        all_nodes.sort(key=lambda n: (n.metadata.get("start_char") or 0))
+        if len(all_nodes) > MAX_SAMPLE_CHUNKS:
+            step = len(all_nodes) / MAX_SAMPLE_CHUNKS
+            all_nodes = [
+                all_nodes[min(int(i * step), len(all_nodes) - 1)]
+                for i in range(MAX_SAMPLE_CHUNKS)
+            ]
+        print(f"[Summarizer] No hierarchy — sampling {len(all_nodes)} chunks across the document")
+        return [NodeWithScore(node=n, score=1.0) for n in all_nodes]
 
     @traceable(name="summarize_from_hierarchy", run_type="chain")
     async def _summarize_from_hierarchy(
@@ -114,33 +132,68 @@ class Summarizer:
                             continue
                         raw_sections.append({
                             "summary": summary,
+                            "doc_id": doc_id,
                             "doc_name": payload.get("doc_name", ""),
+                            "section_path": payload.get("section_path", ""),
                             "page_start": payload.get("page_start", 0),
                             "page_end": payload.get("page_end", 0),
+                            "start_char": payload.get("start_char", -1),
+                            "end_char": payload.get("end_char", -1),
                         })
 
             raw_sections.sort(key=lambda s: (s["page_start"], s["page_end"]))
 
-            section_list = []
+            nodes: list[NodeWithScore] = []
+
+            doc_points, _ = doc_summary_resp
+            for point in doc_points:
+                payload = point.payload or {}
+                summary = payload.get("summary", "")
+                if not summary:
+                    continue
+                nodes.append(NodeWithScore(
+                    node=TextNode(
+                        text=f"[Overview of {payload.get('doc_name', 'the document')}]\n{summary}",
+                        metadata={
+                            "id": payload.get("doc_id", ""),
+                            "name": payload.get("doc_name", ""),
+                            "section_path": "",
+                            "page": payload.get("page_start") or 0,
+                            "start_char": payload.get("start_char", -1),
+                            "end_char": payload.get("end_char", -1),
+                        },
+                    ),
+                    score=1.0,
+                ))
+
             for s in raw_sections:
-                header_parts = []
-                if s["doc_name"]:
-                    header_parts.append(f"Source: {s['doc_name']}")
-                if s["page_start"] != "" and s["page_end"] != "":
-                    p_info = f"Page {s['page_start']}" if s["page_start"] == s["page_end"] else f"Pages {s['page_start']}-{s['page_end']}"
-                    header_parts.append(f"[{p_info}]")
-                header = " ".join(header_parts)
-                section_list.append(f"{header}\nSummary: {s['summary'].strip()}\n---")
+                p_info = (
+                    f"Page {s['page_start']}"
+                    if s["page_start"] == s["page_end"]
+                    else f"Pages {s['page_start']}-{s['page_end']}"
+                )
+                header = f"[{s['doc_name']} · {p_info}]" if s["doc_name"] else f"[{p_info}]"
+                nodes.append(NodeWithScore(
+                    node=TextNode(
+                        text=f"{header}\n{s['summary'].strip()}",
+                        metadata={
+                            "id": s["doc_id"],
+                            "name": s["doc_name"],
+                            "section_path": s["section_path"],
+                            "page": s["page_start"] or 0,
+                            "start_char": s["start_char"],
+                            "end_char": s["end_char"],
+                        },
+                    ),
+                    score=0.9,
+                ))
 
-            points, _ = doc_summary_resp
-            nodes = []
-
-            for point in points:
-                score = 1.0 / (1.0 + point["distance"] * 0.3) # type: ignore
-                nodes.append(NodeWithScore(node=TextNode(point), score=score))
+            if nodes:
+                print(f"[Summarizer] Hierarchy hit: 1 overview + {len(raw_sections)} section summaries")
             return nodes
         except Exception as e:
-            print(f"[Summarizer] Hierarchy lookup failed, falling back to map-reduce: {e}")
+            print(f"[Summarizer] Hierarchy lookup failed ({type(e).__name__}: {e}); falling back to chunk sampling")
+            traceback.print_exc()
         return []
 
     @staticmethod

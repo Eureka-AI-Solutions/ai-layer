@@ -25,7 +25,20 @@ class AnswerGenerator:
     5. If no sources are provided, answer directly to the question relying on prevuios conversation.
     6. Be concise and direct.
     7. Answer in the same language as the question.
+    8. Do not assert how two people are related (brother, sister, fiancé, parent,
+       friend) or what someone's job is unless a source states it. If the sources
+       don't say, refer to the person by name alone. Never invent a connection to
+       make the story read more smoothly.
+    9. When sources are labelled with page ranges, treat that as the order events
+       happen in, and describe them in that order.
+    10. Cite your sources inline. When a statement comes from a source block, put its
+       number in square brackets right after the statement, like [1] or [2][3].
+       Use only the numbers shown in the "Sources" section, never invent one, and
+       never write a "Sources"/"References" list at the end — the interface renders
+       the sources itself. If no source supports a statement, leave it uncited.
     """
+
+    MAX_SOURCES = 20
 
     def __init__(self, llm: LLM):
         self.llm = llm
@@ -55,16 +68,25 @@ class AnswerGenerator:
             if chunk.delta:
                 yield chunk.delta
 
+    def select_source_nodes(
+        self, nodes: list[NodeWithScore], max_chars: int = 20000
+    ) -> list[NodeWithScore]:
+        """context blocks and citations are both numbered from this list"""
+        selected = []
+        total = 0
+        for node in nodes[:self.MAX_SOURCES]:
+            cost = len(node.text) + 64  # + room for the source header
+            if selected and total + cost > max_chars:
+                break
+            selected.append(node)
+            total += cost
+        return selected
+
     def _build_context(self, nodes: list[NodeWithScore], max_chars: int = 20000) -> str:
         parts = []
-        total = 0
-        for i, node in enumerate(nodes, 1):
+        for i, node in enumerate(self.select_source_nodes(nodes, max_chars), 1):
             source = node.metadata.get("name", "Unknown document")
-            part = f"[Source {i}: {source}]\n{node.text}"
-            if total + len(part) > max_chars:
-                break
-            parts.append(part)
-            total += len(part)
+            parts.append(f"[Source {i}: {source}]\n{node.text}")
         return "\n\n---\n\n".join(parts)
 
     def _build_history(self, history: list[ChatHistoryMessage]) -> str:
@@ -78,25 +100,29 @@ class AnswerGenerator:
 
     def build_citations(self, nodes: list[NodeWithScore]) -> list[dict]:
         """one citation per chunk, offsets are None for chunks indexed before offsets existed"""
+        selected = self.select_source_nodes(nodes)
         citations = []
-        seen_docs = set()
 
-        for i, node in enumerate(nodes):
-            doc_id = node.metadata.get("id", "")
-            doc_name = node.metadata.get("name", "Unknown")
-
-            if doc_id in seen_docs:
-                continue
-            seen_docs.add(doc_id)
+        for i, node in enumerate(selected):
+            meta = node.metadata
+            start = meta.get("start_char")
+            end = meta.get("end_char")
+            if start is None or end is None or end <= start:
+                start = end = None
 
             citations.append({
-                "document_id": doc_id,
-                "document_name": doc_name,
-                "chunk_content": node.text[:500],
+                "document_id": meta.get("id", ""),
+                "document_name": meta.get("name", "Unknown"),
+                "chunk_content": node.text,
                 "chunk_index": i,
-                "total_chunks": len(nodes),
+                "total_chunks": len(selected),
                 "relevance_score": float(node.score or 0),
                 "position": i,
+                "chunk_id": node.node_id or "",
+                "start_char": start,
+                "end_char": end,
+                "page": int(meta.get("page") or 0),
+                "section_path": meta.get("section_path", "") or "",
             })
 
         return citations
