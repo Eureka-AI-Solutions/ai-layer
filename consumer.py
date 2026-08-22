@@ -49,7 +49,7 @@ class MessageConsumer:
         async with message.process():
             decoded_msg = json.loads(message.body.decode("utf-8"))
             event_type = decoded_msg.get("event_type")
-            print("received message in session", decoded_msg["session_id"])
+            print("received message", decoded_msg)
 
             model = EVENT_MODEL_MAP.get(event_type)
             if not model:
