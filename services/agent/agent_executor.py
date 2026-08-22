@@ -29,7 +29,7 @@ VALID_ROUTES = ("conversational", "factual", "conceptual", "multi_hop", "compari
 CRAG_VERDICTS = ("correct", "ambiguous", "incorrect")
 
 # Strategy fallback order - hierarchical first, then progressively broader
-FALLBACK_STRATEGIES = ["hierarchical_search", "hybrid_search", "vector_search", "global_summary" "web_search"]
+FALLBACK_STRATEGIES = ["hierarchical_search", "hybrid_search", "vector_search", "global_summary", "web_search"]
 GRAPH_STRATEGIES = ["hybrid_graph_search", "graph_search"]
 
 
@@ -206,7 +206,12 @@ class AgentExecutor:
         """classify the query and pick the first strategy, a pin overrides it"""
         prompt = ROUTE_PROMPT.format(question=state.question)
         result = (await self.fast_llm.acomplete(prompt)).text.strip().lower()
-        state.route = result if result in VALID_ROUTES else "conceptual"
+        route = result if result in VALID_ROUTES else "conceptual"
+        # With documents attached, search them first; the no-nodes fallback still reaches the web.
+        if route == "web" and state.document_ids:
+            print("[Agent] Documents attached — overriding 'web' route to 'multi_hop'")
+            route = "multi_hop"
+        state.route = route
         state.strategy = self.tools.get_strategy_for_route(state.route)
         print(f"[Agent] Route: {state.route}, strategy: {state.strategy}")
         return {"route": state.route, "strategy": state.strategy}
