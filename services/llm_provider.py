@@ -8,10 +8,12 @@ _PROVIDERS = {
         "api_base": "https://api.groq.com/openai/v1",
         "api_key": config.GROQ_API_KEY,
         "models": {
-            "reasoning": "qwen/qwen3-32b",
+            # qwen3-32b was decommissioned by Groq; qwen3.6-27b is the successor.
+            "reasoning": "qwen/qwen3.6-27b",
             "fast": "openai/gpt-oss-20b",
             "generation": "openai/gpt-oss-120b",
         },
+        "reasoning_models": {"qwen/qwen3.6-27b"},
     },
     "cerebras": {
         "api_base": "https://api.cerebras.ai/v1",
@@ -57,6 +59,13 @@ _TEMPERATURES = {
     "generation": 0.3,
 }
 
+# thinking models bill hidden reasoning against the budget, so reasoning needs headroom
+_MAX_TOKENS = {
+    "reasoning": 16384,
+    "fast": 4096,
+    "generation": 8192,
+}
+
 
 def get_llm(preset: str = "fast") -> OpenAILike:
     """llm for a preset, model pins an openrouter model for this call only"""
@@ -66,11 +75,16 @@ def get_llm(preset: str = "fast") -> OpenAILike:
     model = provider["models"].get(preset, provider["models"]["fast"])
     temperature = _TEMPERATURES.get(preset, 0.1)
 
+    additional_kwargs = {}
+    if model in provider.get("reasoning_models", ()):
+        additional_kwargs["extra_body"] = {"reasoning_format": "hidden"}
+
     return OpenAILike(
         model=model,
         api_base=provider["api_base"],
         api_key=provider["api_key"],
         temperature=temperature,
         is_chat_model=True,
-        max_tokens=4096,
+        max_tokens=_MAX_TOKENS.get(preset, 4096),
+        additional_kwargs=additional_kwargs,
     )
