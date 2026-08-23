@@ -2,6 +2,16 @@
 Prompt templates for the agentic RAG system.
 """
 
+STRATEGY_LABELS = {
+    "vector_search": "Searching documents",
+    "hybrid_search": "Running hybrid search",
+    "graph_search": "Searching knowledge graph",
+    "hybrid_graph_search": "Searching documents and knowledge graph",
+    "hierarchical_search": "Scanning document structure",
+    "global_summary": "Summarazing documents",
+    "web_search": "Searching web"
+}
+
 TITLE_UNCHANGED_CONSTANT = "UNCHANGED"
 
 UPDATE_CHAT_TITLE_PROMPT = """You are a chat session title generator.

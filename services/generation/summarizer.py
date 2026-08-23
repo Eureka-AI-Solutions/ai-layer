@@ -26,8 +26,7 @@ BATCH_SIZE = 3
 
 
 class Summarizer:
-
-    def __init__(self, hierarchical_searcher: HierarchicalSearcher, fast_searcher: DocumentSearcher, qdrant_client: AsyncQdrantClient | None = None):
+    def __init__(self, hierarchical_searcher: HierarchicalSearcher, fast_searcher: DocumentSearcher, qdrant_client: AsyncQdrantClient):
         self.map_llm = get_llm("fast")
         self.reduce_llm = get_llm("reasoning")
         self.generation_llm = get_llm("generation")
@@ -104,8 +103,6 @@ class Summarizer:
         document_ids: list[str],
     ) -> list[NodeWithScore]:
         """overview plus section summaries as citable nodes"""
-        if not self.qdrant_client:
-            return []
         try:
             doc_summary_resp = await self.qdrant_client.scroll(
                 collection_name=DOC_HIERARCHY_COLLECTION,
@@ -172,7 +169,7 @@ class Summarizer:
                     if s["page_start"] == s["page_end"]
                     else f"Pages {s['page_start']}-{s['page_end']}"
                 )
-                header = f"[{s['doc_name']} · {p_info}]" if s["doc_name"] else f"[{p_info}]"
+                header = f"[{s['doc_name']} - {p_info}]" if s["doc_name"] else f"[{p_info}]"
                 nodes.append(NodeWithScore(
                     node=TextNode(
                         text=f"{header}\n{s['summary'].strip()}",

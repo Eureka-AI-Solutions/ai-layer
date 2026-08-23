@@ -13,6 +13,7 @@ from services.agent.prompts import (
     ROUTE_PROMPT,
     CRAG_EVAL_PROMPT,
     REFORMULATE_PROMPT,
+    STRATEGY_LABELS,
     UPDATE_CHAT_TITLE_PROMPT,
     TITLE_UNCHANGED_CONSTANT
 )
@@ -67,24 +68,19 @@ class AgentExecutor:
             embed_model=_embed,
             searcher=self.searcher,
         )
+
         self.summarizer = Summarizer(
+            qdrant_client=qdrant_client,
             hierarchical_searcher=self.hierarchical_searcher,
-            fast_searcher=self.searcher,
-            qdrant_client=qdrant_client
+            fast_searcher=self.searcher
         )
-
-
+   
         self.tools = AgentTools(
             searcher=self.searcher,
             web_searcher=self.web_searcher,
             knowledge_graph=knowledge_graph,
             hierarchical_searcher=self.hierarchical_searcher,
             summarizer=self.summarizer
-        )
-        self.summarizer = Summarizer(
-            qdrant_client=qdrant_client,
-            hierarchical_searcher=self.hierarchical_searcher,
-            fast_searcher=self.searcher
         )
         self.api_client = api_client
 
@@ -126,6 +122,7 @@ class AgentExecutor:
 
         await self._emit_step("Analyzing your question")
 
+        # adjusts the state
         await self._plan(state)
 
         if state.strategy != "direct_answer":
@@ -146,7 +143,6 @@ class AgentExecutor:
             TITLE_UNCHANGED_CONSTANT=TITLE_UNCHANGED_CONSTANT
         )
         result = (await self.fast_llm.acomplete(prompt)).text.strip()
-        print("RESULT OF UPDATING CHAT TITLE", result)
         
         if result == TITLE_UNCHANGED_CONSTANT or result == curr_title:
             return
@@ -170,27 +166,17 @@ class AgentExecutor:
         if state.strategy == "direct_answer":
             return
 
-        strategy_labels = {
-            "vector_search": "Searching documents",
-            "hybrid_search": "Running hybrid search",
-            "graph_search": "Searching knowledge graph",
-            "hybrid_graph_search": "Searching documents and knowledge graph",
-            "hierarchical_search": "Scanning document structure",
-            "global_summary": "Summarazing documents",
-            "web_search": "Searching web"
-        }
-
         while state.has_budget:
             state.iteration += 1
             print(f"[Agent] Iteration {state.iteration}/{state.max_iterations}, "
                   f"strategy={state.strategy}, query={state.current_query[:80]}")
 
-            await self._emit_step(strategy_labels.get(state.strategy, "Retrieving context"))
-            nodes = await self.tools.execute(state.strategy, state)
-            state.nodes = nodes
+            await self._emit_step(STRATEGY_LABELS.get(state.strategy, "Retrieving context"))
+            state.nodes = await self.tools.execute(state.strategy, state)
+
             state.strategies_tried.append(state.strategy)
 
-            if not nodes:
+            if not state.nodes:
                 next_strategy = self._next_strategy(state)
                 if next_strategy:
                     state.strategy = next_strategy
@@ -207,12 +193,16 @@ class AgentExecutor:
         prompt = ROUTE_PROMPT.format(question=state.question)
         result = (await self.fast_llm.acomplete(prompt)).text.strip().lower()
         route = result if result in VALID_ROUTES else "conceptual"
+
         # With documents attached, search them first; the no-nodes fallback still reaches the web.
+
         if route == "web" and state.document_ids:
             print("[Agent] Documents attached — overriding 'web' route to 'multi_hop'")
             route = "multi_hop"
+
         state.route = route
         state.strategy = self.tools.get_strategy_for_route(state.route)
+    
         print(f"[Agent] Route: {state.route}, strategy: {state.strategy}")
         return {"route": state.route, "strategy": state.strategy}
 

@@ -91,7 +91,7 @@ class HierarchicalSearcher:
         summaries_text = "\n\n".join(
             f"[{(h.payload or {})['section_path'] or (h.payload or {}).get('title', 'Section')}]\n"
             f"{(h.payload or {})['summary']}"
-            for h in section_hits[:5]
+            for h in section_hits
         )
         depth_verdict = await self._decide_depth(question, summaries_text)
 
@@ -101,12 +101,10 @@ class HierarchicalSearcher:
 
         # == Step 4: drill down - search actual chunks ===================
         chunk_ids: list[str] = []
-        for h in section_hits[:max_drill_sections]:
+        for h in section_hits:
             chunk_ids.extend((h.payload or {})["child_chunk_ids"])
 
-        chunk_nodes = await self.searcher.fetch_chunks_by_ids(
-            chunk_ids[:max_drill_chunks]
-        )
+        chunk_nodes = await self.searcher.fetch_chunks_by_ids(chunk_ids)
         return chunk_nodes, "chunks"
     
     @traceable(name="fetch_distributed_sections", run_type="retriever")
