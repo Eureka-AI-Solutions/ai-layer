@@ -37,14 +37,22 @@ class MarkdownStructureParser:
         if not matches:
             return [Section(title="Document", level=1, start=0, end=len(text))]
 
+        kept = [
+            (len(m.group(1)), m.group(2).strip(), m.start())
+            for m in matches
+            if _is_structural_header(m.group(2).strip())
+        ]
+        if not kept:
+            return [Section(title="Document", level=1, start=0, end=len(text))]
+
+        # A section runs to the next heading at the same or shallower level, so parents contain children.
         flat: list[Section] = []
-        for i, m in enumerate(matches):
-            level = len(m.group(1))
-            title = m.group(2).strip()
-            if not _is_structural_header(title):
-                continue
-            start = m.start()
-            end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        for i, (level, title, start) in enumerate(kept):
+            end = len(text)
+            for next_level, _, next_start in kept[i + 1:]:
+                if next_level <= level:
+                    end = next_start
+                    break
             flat.append(Section(title=title, level=level, start=start, end=end))
 
         return self._build_tree(flat)
