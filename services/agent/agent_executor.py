@@ -1,3 +1,4 @@
+import re
 from typing import AsyncGenerator
 
 from langsmith import traceable
@@ -10,6 +11,7 @@ from models.events.message import ChatHistoryMessage
 from services.agent.state import AgentState
 from services.agent.tools import AgentTools
 from services.agent.prompts import (
+    ABSTAIN_PROMPT,
     ROUTE_PROMPT,
     CRAG_EVAL_PROMPT,
     REFORMULATE_PROMPT,
@@ -28,6 +30,9 @@ from services.llm_provider import get_llm
 
 VALID_ROUTES = ("conversational", "factual", "conceptual", "multi_hop", "comparison", "summarization", "web")
 CRAG_VERDICTS = ("correct", "ambiguous", "incorrect")
+
+_CRAG_CHUNK_CHARS = 1500
+_CRAG_MAX_CHUNKS = 5
 
 # Strategy fallback order - hierarchical first, then progressively broader
 FALLBACK_STRATEGIES = ["hierarchical_search", "hybrid_search", "vector_search", "global_summary", "web_search"]
@@ -127,6 +132,11 @@ class AgentExecutor:
 
         if state.strategy != "direct_answer":
             if not state.nodes:
+                if state.rejected_by_crag:
+                    print("[Agent] Sources rejected as irrelevant — abstaining")
+                    await self._emit_step("No relevant passages found")
+                    return self._stream_abstention(state), []
+
                 await self._emit_step("Searching the web")
                 return await self._stream_from_web_search(state)
 
@@ -175,6 +185,15 @@ class AgentExecutor:
 
             state.strategies_tried.append(state.strategy)
 
+            if state.nodes and self._should_grade(state.strategy):
+                await self._emit_step("Checking the sources")
+                await self._crag_evaluate(state)
+                print(f"[Agent] CRAG verdict: {state.crag_verdict} "
+                      f"(confidence {state.confidence:.2f}) for {state.strategy}")
+                if state.crag_verdict == "incorrect":
+                    state.rejected_by_crag = True
+                    state.nodes = []
+
             if not state.nodes:
                 next_strategy = self._next_strategy(state)
                 if next_strategy:
@@ -185,6 +204,11 @@ class AgentExecutor:
                     state.strategy = "hybrid_search"
             else:
                 break
+
+    @staticmethod
+    def _should_grade(strategy: str) -> bool:
+        """summaries aren't graded, they are about the document by definition"""
+        return strategy not in ("global_summary", "direct_answer")
 
     @traceable(name="route", run_type="llm")
     async def _route(self, state: AgentState) -> dict:
@@ -215,8 +239,8 @@ class AgentExecutor:
 
         # don't put reranker scores in the prompt, they're raw logits
         chunks_text = "\n\n".join(
-            f"[Chunk {i+1}]\n{n.text[:400]}"
-            for i, n in enumerate(state.nodes[:5])
+            f"[Chunk {i+1}]\n{n.text[:_CRAG_CHUNK_CHARS]}"
+            for i, n in enumerate(state.nodes[:_CRAG_MAX_CHUNKS])
         )
         prompt = CRAG_EVAL_PROMPT.format(
             question=state.current_query,
@@ -224,14 +248,12 @@ class AgentExecutor:
         )
 
         try:
-            result = self.reasoning_llm.complete(prompt).text.strip().lower()
-            # Extract just the verdict word - LLM sometimes adds explanation
-            for v in CRAG_VERDICTS:
-                if v in result:
-                    state.crag_verdict = v
+            result = (await self.reasoning_llm.acomplete(prompt)).text.strip().lower()
+            state.crag_verdict = "ambiguous"
+            for verdict in ("incorrect", "ambiguous", "correct"):
+                if re.search(rf"\b{verdict}\b", result):
+                    state.crag_verdict = verdict
                     break
-            else:
-                state.crag_verdict = "ambiguous"
         except Exception as e:
             print(f"[Agent] CRAG evaluation failed: {e}")
             avg_score = sum(n.score or 0 for n in state.nodes) / len(state.nodes)
@@ -253,12 +275,24 @@ class AgentExecutor:
             question=state.current_query,
         )
         try:
-            new_query = self.fast_llm.complete(prompt).text.strip()
+            new_query = (await self.fast_llm.acomplete(prompt)).text.strip()
             if new_query and new_query != state.current_query:
                 state.reformulated_queries.append(new_query)
                 print(f"[Agent] Reformulated query")
         except Exception as e:
             print(f"[Agent] Reformulation failed: {e}")
+
+    async def _stream_abstention(self, state: AgentState) -> AsyncGenerator[str, None]:
+        """Tell the user the documents do not cover the question, in their language."""
+        prompt = ABSTAIN_PROMPT.format(question=state.question)
+        try:
+            response = await self.generator.llm.astream_complete(prompt)
+            async for chunk in response:
+                if chunk.delta:
+                    yield chunk.delta
+        except Exception as e:
+            print(f"[Agent] Abstention generation failed: {e}")
+            yield "I couldn't find anything about that in your documents."
 
     async def _stream_from_web_search(self, state: AgentState) -> tuple[AsyncGenerator[str, None] | None, list[dict]]:
         print(f"[Agent] Falling back to web search for: {state.current_query[:80]}")

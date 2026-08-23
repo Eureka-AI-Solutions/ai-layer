@@ -65,7 +65,38 @@ Score the overall relevance:
 - "ambiguous" — chunks are partially relevant but might not fully answer it
 - "incorrect" — chunks are not relevant to the question at all
 
+Judge what the chunks are ABOUT, not merely which words they share with the
+question. Retrieval returns whatever is most similar, which is not always what
+was asked for.
+
+The distinction that matters is the SUBJECT:
+- The chunks discuss the thing that was asked about → "correct", even if they
+  answer only part of it and even if the wording differs.
+- The chunks discuss a genuinely DIFFERENT subject that merely resembles it —
+  a different person's belongings, a different event, a different date — and
+  answering would mean transferring facts from one subject to another →
+  "incorrect".
+- Genuinely unclear which of the two applies → "ambiguous".
+
+Do not answer "incorrect" merely because the chunks are incomplete; partial
+information is "correct" or "ambiguous". Reserve "incorrect" for context that is
+about something else.
+
 Reply with ONLY one word: correct, ambiguous, or incorrect"""
+
+
+ABSTAIN_PROMPT = """The user asked a question about their documents. The documents were
+searched, but nothing relevant to this question was found.
+
+Tell the user plainly that their documents do not appear to contain this
+information. Be brief — two sentences at most. Do not speculate, do not offer a
+partial answer from general knowledge, and do not invent details.
+
+Write your reply in the same language as the question.
+
+Question: {question}
+
+Reply:"""
 
 REFORMULATE_PROMPT = """
 The following search query did not return good results from a document database. Rewrite it to improve retrieval.

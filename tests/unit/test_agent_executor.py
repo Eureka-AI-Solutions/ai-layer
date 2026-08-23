@@ -92,3 +92,93 @@ class TestFallbackConfiguration:
         unknown = [s for s in FALLBACK_STRATEGIES if s not in known]
         assert unknown == [], f"strategies no tool implements: {unknown}"
         assert hasattr(AgentTools, "execute")
+
+
+class TestCorrectiveRag:
+    def build(self, route: str, tools: ScriptedTools, verdict: str):
+        agent = build_agent(route, tools)
+        agent.reasoning_llm = double(FakeLLM(default=verdict))
+        return agent
+
+    async def test_irrelevant_context_is_discarded(self):
+        tools = ScriptedTools({"hybrid_search": [make_node("a different character's dog")]})
+        agent = self.build("conceptual", tools, "incorrect")
+        state = AgentState(question="whose dog is it?", document_ids=["doc-1"])
+
+        await agent._plan(state)
+
+        assert state.rejected_by_crag
+        assert state.nodes == [], "rejected context must not reach the generator"
+
+    async def test_ambiguous_context_is_still_used(self):
+        tools = ScriptedTools({"hybrid_search": [make_node("partly relevant")]})
+        agent = self.build("conceptual", tools, "ambiguous")
+        state = AgentState(question="q", document_ids=["doc-1"])
+
+        await agent._plan(state)
+
+        assert len(state.nodes) == 1
+
+    async def test_rejection_triggers_the_next_strategy(self):
+        tools = ScriptedTools({
+            "hybrid_search": [make_node("wrong thing")],
+            "vector_search": [make_node("wrong thing")],
+        })
+        agent = self.build("conceptual", tools, "incorrect")
+        state = AgentState(question="q", document_ids=["doc-1"])
+
+        await agent._plan(state)
+
+        assert len(tools.executed) > 1, "a rejected result should not end the loop"
+
+
+class TestAbstention:
+    async def test_rejected_sources_produce_an_abstention_not_a_web_answer(self):
+        tools = ScriptedTools({})
+        agent = build_agent("conceptual", tools)
+        agent.reasoning_llm = double(FakeLLM(default="incorrect"))
+        agent.generator = double(FakeLLM(responses=["The documents do not mention this."]))
+        agent.generator.llm = FakeLLM(responses=["The documents do not mention this."])
+
+        state = AgentState(question="whose dog is it?", document_ids=["doc-1"])
+        state.rejected_by_crag = True
+
+        answer = "".join([c async for c in agent._stream_abstention(state)])
+
+        assert "do not mention" in answer
+
+    async def test_abstention_falls_back_to_a_plain_message_on_failure(self):
+        agent = build_agent("conceptual", ScriptedTools({}))
+
+        class Exploding:
+            async def astream_complete(self, *_a, **_k):
+                raise RuntimeError("model unavailable")
+
+        agent.generator = double(type("G", (), {"llm": Exploding()})())
+        state = AgentState(question="q", document_ids=["doc-1"])
+
+        answer = "".join([c async for c in agent._stream_abstention(state)])
+        assert answer, "an abstention must still say something"
+
+
+class TestCragVerdictParsing:
+    async def grade(self, response: str) -> str:
+        agent = build_agent("conceptual", ScriptedTools({}))
+        agent.reasoning_llm = double(FakeLLM(default=response))
+        state = AgentState(question="q", document_ids=["doc-1"])
+        state.nodes = [make_node("some context")]
+        await agent._crag_evaluate(state)
+        return state.crag_verdict
+
+    @pytest.mark.parametrize("response,expected", [
+        ("correct", "correct"),
+        ("INCORRECT", "incorrect"),
+        ("The verdict is: incorrect", "incorrect"),
+        ("incorrect — the chunks describe a different person", "incorrect"),
+        ("correct, the chunks answer the question", "correct"),
+    ])
+    async def test_verdict_is_read_correctly(self, response, expected):
+        assert await self.grade(response) == expected
+
+    async def test_unparseable_response_defaults_to_ambiguous(self):
+        assert await self.grade("I am not sure about this one") == "ambiguous"

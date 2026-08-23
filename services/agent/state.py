@@ -28,6 +28,9 @@ class AgentState:
     crag_verdict: str = ""  # "correct", "ambiguous", "incorrect"
     confidence: float = 0.0
 
+    # Grader rejected retrieved chunks: abstain rather than fall back to the web.
+    rejected_by_crag: bool = False
+
     # Loop control
     iteration: int = 0
     max_iterations: int = 5
