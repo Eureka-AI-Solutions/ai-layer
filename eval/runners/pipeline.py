@@ -81,7 +81,7 @@ class PipelineRunner:
                 answer=answer.strip(),
                 route=state.route,
                 strategy=state.strategy,
-                contexts=[n.node.text for n in state.nodes],
+                contexts=[n.node.get_content() for n in state.nodes],
                 latency_ms=int((time.perf_counter() - started) * 1000),
             )
         except Exception as e:

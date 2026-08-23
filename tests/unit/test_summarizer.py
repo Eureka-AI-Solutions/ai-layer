@@ -1,14 +1,14 @@
 from llama_index.core.schema import TextNode
 
 from services.generation.summarizer import Summarizer
-from tests.fakes import FakeHierarchicalSearcher, FakePoint, FakeQdrant, FakeSearcher, make_node
+from tests.fakes import FakeHierarchicalSearcher, FakePoint, FakeQdrant, FakeSearcher, double
 
 
 def build_summarizer(qdrant=None, hierarchical=None, searcher=None) -> Summarizer:
     s = Summarizer.__new__(Summarizer)
-    s.qdrant_client = qdrant
-    s.hierarchical_searcher = hierarchical
-    s.fast_searcher = searcher
+    s.qdrant_client = double(qdrant)
+    s.hierarchical_searcher = double(hierarchical)
+    s.fast_searcher = double(searcher)
     return s
 
 
@@ -41,7 +41,7 @@ class TestSummarizeFromHierarchy:
         nodes = await summarizer._summarize_from_hierarchy(["doc-1"])
 
         assert len(nodes) == 4, "expected 1 overview + 3 sections"
-        assert "Whole-book overview." in nodes[0].node.text
+        assert "Whole-book overview." in nodes[0].node.get_content()
 
     async def test_empty_hierarchy_returns_nothing_so_callers_can_fall_back(self):
         summarizer = build_summarizer(FakeQdrant(scroll_points=[]), FakeHierarchicalSearcher())

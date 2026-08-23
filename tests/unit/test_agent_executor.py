@@ -1,14 +1,18 @@
 import pytest
 from services.agent.agent_executor import AgentExecutor, FALLBACK_STRATEGIES
 from services.agent.state import AgentState
-from tests.fakes import FakeLLM, ScriptedTools, make_node
+from tests.fakes import FakeLLM
+from services.agent.answer_controls import resolve_focus_strategy
+from tests.fakes import make_node
+import asyncio
+from tests.fakes import ScriptedTools, double
 
 
 def build_agent(route: str, tools: ScriptedTools, extra_responses: list[str] | None = None):
     agent = AgentExecutor.__new__(AgentExecutor)
-    agent.fast_llm = FakeLLM(responses=[route, *(extra_responses or [])], default="reformulated query")
-    agent.reasoning_llm = FakeLLM(default="correct")
-    agent.tools = tools
+    agent.fast_llm = double(FakeLLM(responses=[route, *(extra_responses or [])], default="reformulated query"))
+    agent.reasoning_llm = double(FakeLLM(default="correct"))
+    agent.tools = double(tools)
     agent.has_graph = False
     agent._msg_id = None
     agent._sess_id = None

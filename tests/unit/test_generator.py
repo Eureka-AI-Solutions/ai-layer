@@ -1,12 +1,12 @@
 import pytest
 
 from services.generation.generator import AnswerGenerator
-from tests.fakes import FakeLLM, make_node
+from tests.fakes import FakeLLM, double, make_node
 
 
 @pytest.fixture
 def generator():
-    return AnswerGenerator(llm=FakeLLM())
+    return AnswerGenerator(llm=double(FakeLLM()))
 
 
 class TestSelectSourceNodes:
@@ -59,7 +59,7 @@ class TestBuildCitations:
 class TestGenerateStream:
     async def test_prompt_contains_the_question_and_the_context(self):
         llm = FakeLLM(responses=["ok"])
-        generator = AnswerGenerator(llm=llm)
+        generator = AnswerGenerator(llm=double(llm))
         [_ async for _ in generator.generate_stream("What is X?", [make_node("evidence body")], [])]
 
         prompt = llm.prompts[0]

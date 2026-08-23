@@ -1,0 +1,10 @@
+{
+  "venvPath": ".",
+  "venv": ".venv",
+  "pythonVersion": "3.11",
+  "include": ["handlers", "services", "clients", "models", "eval", "tests", "main.py", "consumer.py", "config.py"],
+  "exclude": ["**/__pycache__", ".venv", "eval/out"],
+  "typeCheckingMode": "standard",
+  "reportMissingImports": "error",
+  "reportMissingTypeStubs": "none"
+}

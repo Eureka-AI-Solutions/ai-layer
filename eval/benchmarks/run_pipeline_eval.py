@@ -11,6 +11,7 @@ from statistics import mean
 from eval.benchmarks import hf_datasets, metrics, scoring
 from eval.benchmarks.pipeline_runner import Engine, clean_answer
 
+OUT_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "out", "benchmarks")
 K = 5
 
 
@@ -219,7 +220,7 @@ def _build_stress(records):
     cat("Retrieval under distractors",
         "With gold passages mixed among distractors, retrieval must surface a gold passage in the top-3.",
         [r for r in records if r["gold_pids"]],
-        lambda r: _r_at_k(r["retrieved_pids"], set(r["gold_pids"]), 3) and _r_at_k(r["retrieved_pids"], set(r["gold_pids"]), 3) > 0,
+        lambda r: (_r_at_k(r["retrieved_pids"], set(r["gold_pids"]), 3) or 0) > 0,
         lambda r: "Rank at least one gold passage in the top-3 results.")
     return {"categories": cats}
 

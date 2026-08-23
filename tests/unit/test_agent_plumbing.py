@@ -5,16 +5,15 @@ from handlers.dispatcher import EventDispatcher
 from models.events.base import BaseEvent
 from models.routing_keys import RoutingKeys
 from services.agent.tools import AgentTools
-from tests.fakes import FakeSearcher, make_node
-
+from tests.fakes import FakeSearcher, double
 
 
 @pytest.fixture
 def tools():
     return AgentTools(
-        searcher=FakeSearcher(),
-        web_searcher=None,
-        summarizer=None,
+        searcher=double(FakeSearcher()),
+        web_searcher=double(None),
+        summarizer=double(None),
         knowledge_graph=None,
         hierarchical_searcher=None,
     )

@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from llama_index.core.schema import NodeWithScore, TextNode
 
 
-# ── LLM ──────────────────────────────────────────────────────────────────────
+def double(value: object) -> Any:
+    return value
+
+
 
 @dataclass
 class FakeCompletion:
