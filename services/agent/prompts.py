@@ -36,111 +36,94 @@ Title requirements:
 
 Respond with ONLY the new title or the word {TITLE_UNCHANGED_CONSTANT}."""
 
-ROUTE_PROMPT = """
-Classify this question into exactly one category.
+ROUTE_PROMPT = """Classify the question by what is needed to answer it.
 
-Categories:
-- "conversational": simple conversation message like greeting, gratitude, etc. Everything that does not require web or documents lookup
-- "factual": specific fact, date, name, definition, single lookup
-- "web": specific web, real-world data, date, name, definition.
-- "conceptual": explanation of a concept, mechanism, or process
-- "multi_hop": requires connecting information from multiple places
-- "comparison": comparing, contrasting, or ranking multiple things
-- "summarization": asking to describe, summarize, or give an overview of the entire document (e.g. "describe this document", "what is this about", "summarize everything", "what topics does this cover")
+- conversational: no lookup at all — greetings, thanks, or remarks about the conversation itself.
+- factual: a single passage answers it — a name, date, figure, definition, or one stated fact.
+- conceptual: an explanation assembled from several passages — how or why something works.
+- comparison: material on two or more subjects, weighed against each other.
+- multi_hop: two or more separate facts that must be combined before an answer exists.
+- summarization: the document as a whole — its subject, purpose, overall shape, how it develops or concludes.
+- web: information about the world beyond the supplied documents.
+
+Classify by what the answer requires, not by how the question is worded. A question
+about a document in its entirety belongs to summarization; a question about one point
+within it does not.
 
 Question: {question}
 
-Reply with ONLY one word from: factual, web, conceptual, multi_hop, comparison, summarization, conversational"""
+Reply with exactly one word from: conversational, factual, conceptual, comparison, multi_hop, summarization, web"""
 
-CRAG_EVAL_PROMPT = """
-You are a relevance evaluator. Given a question and retrieved text chunks, score how well the chunks answer the question.
+CRAG_EVAL_PROMPT = """Judge whether the retrieved chunks concern the subject the question asks about.
 
 Question: {question}
 
 Retrieved chunks:
 {chunks}
 
-Score the overall relevance:
-- "correct" — chunks contain enough information to fully answer the question
-- "ambiguous" — chunks are partially relevant but might not fully answer it
-- "incorrect" — chunks are not relevant to the question at all
+- correct: the chunks concern that subject, whether or not they cover it fully.
+- ambiguous: it is unclear whether they concern that subject.
+- incorrect: they concern a different subject.
 
-Judge what the chunks are ABOUT, not merely which words they share with the
-question. Retrieval returns whatever is most similar, which is not always what
-was asked for.
-
-The distinction that matters is the SUBJECT:
-- The chunks discuss the thing that was asked about → "correct", even if they
-  answer only part of it and even if the wording differs.
-- The chunks discuss a genuinely DIFFERENT subject that merely resembles it —
-  a different person's belongings, a different event, a different date — and
-  answering would mean transferring facts from one subject to another →
-  "incorrect".
-- Genuinely unclear which of the two applies → "ambiguous".
-
-Do not answer "incorrect" merely because the chunks are incomplete; partial
-information is "correct" or "ambiguous". Reserve "incorrect" for context that is
-about something else.
+Judge subject, not completeness — partial information about the right subject is
+"correct", and thorough information about a different one is not.
 
 Reply with ONLY one word: correct, ambiguous, or incorrect"""
 
 
-ABSTAIN_PROMPT = """The user asked a question about their documents. The documents were
-searched, but nothing relevant to this question was found.
+CONDENSE_QUESTION_PROMPT = """Given the conversation and a follow-up question, rewrite the follow-up so it stands on its own.
 
-Tell the user plainly that their documents do not appear to contain this
-information. Be brief — two sentences at most. Do not speculate, do not offer a
-partial answer from general knowledge, and do not invent details.
+Retrieval searches this text alone, so any reference that only makes sense inside
+the conversation must be resolved into what it refers to. Keep the user's intent
+and language. Do not answer it. If it already stands alone, return it unchanged.
+Return only the question.
 
-Write your reply in the same language as the question.
+Conversation:
+{history}
+
+Follow-up: {question}
+
+Standalone question:"""
+
+
+ABSTAIN_PROMPT = """The user's documents were searched and contain nothing relevant to this question.
+
+Tell them so in one or two sentences, in the language of the question. Do not
+speculate or answer from general knowledge.
 
 Question: {question}
 
 Reply:"""
 
-REFORMULATE_PROMPT = """
-The following search query did not return good results from a document database. Rewrite it to improve retrieval.
+REFORMULATE_PROMPT = """This query returned nothing useful from a document search. Rewrite it to retrieve better.
 
 Original query: {question}
 
-Rules:
-1. Keep the same meaning and intent
-2. Add synonyms or related keywords that might appear in the document
-3. Do NOT add technical jargon, system terms, or words like "search", "vector", "database"
+Keep the meaning and the language. Move the wording towards terms the document itself
+would plausibly use, and add closely related terms where they help. Do not introduce
+search or system terminology.
 
-Reply with ONLY the rewritten query, nothing else."""
+Reply with the rewritten query only."""
 
-DECOMPOSE_PROMPT = """
-Break this complex question into 2-3 simpler sub-questions that can each be answered independently. The answers combined should address the original question.
 
-Question: {question}
-
-Reply with one sub-question per line. No numbering, no bullets — just the questions."""
-
-DEPTH_DECISION_PROMPT = """You are deciding how much detail is needed to answer a question.
+DEPTH_DECISION_PROMPT = """Decide whether these section summaries are enough to answer the question accurately, or whether the full text is needed.
 
 Question: {question}
 
-Section summaries retrieved:
+Section summaries:
 {summaries}
 
-Do these summaries contain enough information to answer the question accurately?
+Summaries suffice for questions about substance and structure; the full text is needed
+for exact wording, figures, or fine detail the summaries only allude to.
 
 Reply with exactly one word:
-- "sufficient" — the summaries have enough detail to answer well
-- "need_chunks" — the full text is required for an accurate answer"""
+- "sufficient" — the summaries support an accurate answer
+- "need_chunks" — the full text is required"""
 
-SECTION_SUMMARY_PROMPT = """Summarize the following section in 3-5 sentences. Capture the key facts, people, events, and concepts.
+SECTION_SUMMARY_PROMPT = """Summarize this section in 3-5 sentences, capturing its key facts, people, events and concepts.
 
-LANGUAGE: write the summary in the same language the Content is written in. If the
-Content is in Ukrainian, the summary must be in Ukrainian; if it is in English,
-answer in English. Do not translate. This is not something to reason about — read
-the Content and match it.
-
-The first time you name a person, state how the section identifies them (their role,
-job, or relationship to someone else) if — and only if — the section says so.
-Never guess a relationship: these summaries are later combined without the source
-text, so an invented "brother" or "friend" here becomes a permanent factual error.
+Write in the language of the content. Give a person's role or relationship only where
+the content gives it.
 
 Section title: {section_title}
 
@@ -160,36 +143,37 @@ Section summaries (sample):
 
 Reply with ONLY one word: narrative or informational"""
 
-# ── Document overview prompts (per type) ─────────────────────────────────────
-DOCUMENT_OVERVIEW_NARRATIVE_PROMPT = """
-You are given summaries of all sections from a book titled "{doc_name}".
+# Document overview prompts (per type)
+DOCUMENT_OVERVIEW_NARRATIVE_PROMPT = """You are given section summaries from a narrative work titled "{doc_name}", in document order.
 
-Write a structured overview (8-12 sentences) that covers:
-1. Main characters and their relationships
-2. The central conflict or inciting incident
-3. Key turning points in the plot
-4. Supernatural, sci-fi, or unusual elements (if any)
-5. How the story resolves or ends
-6. Major themes
+Write an overview of 8-12 sentences covering:
+1. The principal characters and how they relate to one another
+2. The situation that sets the story in motion
+3. The turning points that follow
+4. How the story resolves
+5. The themes it develops
+6. Anything distinctive about its premise or form
 
-Use ONLY information from the provided summaries. Do not invent events or details.
-
-Relationships are the easiest thing to get wrong when merging summaries. State a
-relationship (brother, sister, fiancé, friend, parent, colleague) ONLY if one of
-the summaries below says it. If the summaries never say how two people are
-connected, name them without a relationship — "Іллю" not "брата Рути Іллю".
-The same applies to jobs and titles.
-
-The summaries are given in document order — keep events in that order.
-Keep the same language as the source.
+Use only what the summaries state; do not invent events or details. Give a person's
+relationship, role or title only where the summaries give it. Preserve the order the
+summaries are in, and write in their language.
 
 Section summaries:
 {summaries}
 
 Overview:"""
 
-DOCUMENT_OVERVIEW_INFORMATIONAL_PROMPT = """
-You are given summaries of all sections from a document titled "{doc_name}". Write a comprehensive overview of the entire document in 5-8 sentences. Cover the main topics, key arguments, and overall purpose. Keep the same language as the source.
+DOCUMENT_OVERVIEW_INFORMATIONAL_PROMPT = """You are given section summaries from a document titled "{doc_name}", in document order.
+
+Write an overview of 8-12 sentences covering:
+1. The document's subject and evident purpose
+2. Its main topics, in the order it presents them
+3. The central claims, findings or instructions
+4. Any conclusions or recommendations it reaches
+5. Who it appears to be written for
+
+Use only what the summaries state; do not add information. Preserve the order the
+summaries are in, and write in their language.
 
 Section summaries:
 {summaries}
@@ -209,44 +193,3 @@ Section summaries:
 {summaries}
 
 Write a comprehensive yet concise description that covers all major topics, key points, and the overall purpose of the document. Structure it clearly with natural paragraphs. Keep the same language as the source material."""
-
-SUMMARY_GENERATION_NARRATIVE_PROMPT = """
-You are provided with a high-level overview of a book and section summaries in page order.
-
-### HIGH OVERVIEW
-{doc_summary}
-
-### SECTION SUMMARIES (in page order)
-{section_summaries}
-
----
-Write a clear, structured summary of this book that covers:
-- The main characters and how they relate to each other
-- The central conflict that drives the story
-- Key plot turning points shown in the sections above
-- How the story develops and resolves
-
-Rules:
-- Only use facts explicitly stated in the overview or section summaries above.
-- Do not invent plot events, character actions, or details not present in the provided text.
-- Where the sections only cover part of the story, acknowledge the gaps — do not fill them with speculation.
-- Keep the same language as user question.
-"""
-
-SUMMARY_GENERATION_INFORMATIONAL_PROMPT = """
-You are provided with a high-level overview of a document and section summaries in page order.
-
-### HIGH OVERVIEW
-{doc_summary}
-
-### SECTION SUMMARIES (in page order)
-{section_summaries}
-
----
-Write a clear, accurate summary of this document covering the main topics, key arguments, conclusions, and practical takeaways.
-
-Rules:
-- Only use facts explicitly stated in the overview or section summaries above.
-- Do not add information not present in the provided text.
-- Keep the same language as the user question.
-"""

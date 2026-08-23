@@ -12,6 +12,7 @@ from services.agent.state import AgentState
 from services.agent.tools import AgentTools
 from services.agent.prompts import (
     ABSTAIN_PROMPT,
+    CONDENSE_QUESTION_PROMPT,
     ROUTE_PROMPT,
     CRAG_EVAL_PROMPT,
     REFORMULATE_PROMPT,
@@ -171,6 +172,7 @@ class AgentExecutor:
     @traceable(name="plan", run_type="chain")
     async def _plan(self, state: AgentState):
         """Route + retrieve. Returns a dict describing the action taken."""
+        await self._condense_question(state)
         await self._route(state)
 
         if state.strategy == "direct_answer":
@@ -204,6 +206,31 @@ class AgentExecutor:
                     state.strategy = "hybrid_search"
             else:
                 break
+
+    @traceable(name="condense_question", run_type="llm")
+    async def _condense_question(self, state: AgentState) -> None:
+        """Resolve a follow-up against the conversation; retrieval only ever sees the query text."""
+        if not state.history:
+            return
+
+        formatted = "\n".join(
+            f"{m.role.upper()}: {m.content[:600]}" for m in state.history[-6:]
+        )
+        try:
+            rewritten = (await self.fast_llm.acomplete(
+                CONDENSE_QUESTION_PROMPT.format(history=formatted, question=state.question)
+            )).text.strip().strip('"')
+        except Exception as e:
+            print(f"[Agent] Question condensation failed, using it as typed: {e}")
+            return
+
+        # A rewrite that lost the question entirely is worse than no rewrite.
+        if not rewritten or len(rewritten) > 400:
+            return
+
+        if rewritten != state.question:
+            print(f"[Agent] Condensed: {state.question!r} -> {rewritten!r}")
+        state.standalone_question = rewritten
 
     @staticmethod
     def _should_grade(strategy: str) -> bool:

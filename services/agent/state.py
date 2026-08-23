@@ -17,6 +17,9 @@ class AgentState:
     document_ids: list[str]
     history: list[ChatHistoryMessage] = field(default_factory=list)
 
+    # The follow-up resolved against `history`; retrieval searches this.
+    standalone_question: str = ""
+
     route: str = ""
     strategy: str = ""  # current retrieval strategy being tried
 
@@ -50,4 +53,6 @@ class AgentState:
     @property
     def current_query(self) -> str:
         """the text retrieval searches: latest rewrite, else the standalone question, else the raw one"""
-        return self.reformulated_queries[-1] if self.reformulated_queries else self.question
+        if self.reformulated_queries:
+            return self.reformulated_queries[-1]
+        return self.standalone_question or self.question
