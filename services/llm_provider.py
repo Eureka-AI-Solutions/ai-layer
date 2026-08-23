@@ -74,7 +74,6 @@ _MAX_TOKENS = {
 # effort per (preset, model), accepted values differ per model
 _REASONING_EFFORT = {
     "fast": "low",
-    "generation": "low",
 }
 
 

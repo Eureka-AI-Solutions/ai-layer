@@ -110,9 +110,6 @@ class HierarchyBuilder:
         )
         doc_overview = await self._summarize_document(doc_name, combined, doc_type)
 
-        print("DOC OVERVIEW", doc_overview)
-        print("SECTION SUMMARIES", section_summaries)
-
         # Embed and upsert
         points: list[PointStruct] = []
 
