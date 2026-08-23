@@ -1,6 +1,6 @@
 from typing import List, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from models.events.base import BaseEvent
 
@@ -16,7 +16,8 @@ class ChatMessageCreatedEvent(BaseEvent):
     session_id: str
     session_title: str
     user_id: str
-    history: List[ChatHistoryMessage]
+    # go omits history on a session's first message (omitempty)
+    history: List[ChatHistoryMessage] = Field(default_factory=list)
     document_ids: Optional[List[str]] = None
 
 
