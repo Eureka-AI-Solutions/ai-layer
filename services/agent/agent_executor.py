@@ -168,8 +168,7 @@ class AgentExecutor:
 
         while state.has_budget:
             state.iteration += 1
-            print(f"[Agent] Iteration {state.iteration}/{state.max_iterations}, "
-                  f"strategy={state.strategy}, query={state.current_query[:80]}")
+            print(f"[Agent] Iteration {state.iteration}/{state.max_iterations}, " f"strategy={state.strategy}")
 
             await self._emit_step(STRATEGY_LABELS.get(state.strategy, "Retrieving context"))
             state.nodes = await self.tools.execute(state.strategy, state)
@@ -257,7 +256,7 @@ class AgentExecutor:
             new_query = self.fast_llm.complete(prompt).text.strip()
             if new_query and new_query != state.current_query:
                 state.reformulated_queries.append(new_query)
-                print(f"[Agent] Reformulated: {new_query[:80]}")
+                print(f"[Agent] Reformulated query")
         except Exception as e:
             print(f"[Agent] Reformulation failed: {e}")
 

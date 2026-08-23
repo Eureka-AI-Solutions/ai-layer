@@ -99,7 +99,12 @@ Reply with exactly one word:
 - "sufficient" — the summaries have enough detail to answer well
 - "need_chunks" — the full text is required for an accurate answer"""
 
-SECTION_SUMMARY_PROMPT = """Summarize the following section in 3-5 sentences. Capture the key facts, people, events, and concepts. Keep the same language as the source.
+SECTION_SUMMARY_PROMPT = """Summarize the following section in 3-5 sentences. Capture the key facts, people, events, and concepts.
+
+LANGUAGE: write the summary in the same language the Content is written in. If the
+Content is in Ukrainian, the summary must be in Ukrainian; if it is in English,
+answer in English. Do not translate. This is not something to reason about — read
+the Content and match it.
 
 The first time you name a person, state how the section identifies them (their role,
 job, or relationship to someone else) if — and only if — the section says so.

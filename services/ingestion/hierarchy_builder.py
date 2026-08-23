@@ -26,8 +26,24 @@ _MIN_SECTION_CHARS = 150
 # split big sections into windows so a whole novel isn't one summary
 _MAX_SECTION_CHUNKS = 50
 
-# Target number of pages per window when splitting oversized sections.
-_PAGES_PER_WINDOW = 20
+# Source characters per section summary; windows are sized to this so every part is read.
+_MAX_SECTION_CHARS = 24_000
+
+
+def _clean_summary(summary: str) -> str:
+    """a usable summary, or empty when the model output is degenerate"""
+    text = (summary or "").strip()
+    if not text:
+        return ""
+
+    words = text.split()
+    if len(words) >= 20:
+        # A summary where one token is most of the output is a degenerate loop.
+        most_common = max(set(words), key=words.count)
+        if words.count(most_common) / len(words) > 0.3:
+            return ""
+
+    return text
 
 
 class HierarchyBuilder:
@@ -74,7 +90,11 @@ class HierarchyBuilder:
                 start_char = min(starts) if starts else -1
                 end_char = max(ends) if ends else -1
 
-                summary = await self._summarize_section(title, content)
+                summary = _clean_summary(await self._summarize_section(title, content))
+                if not summary:
+                    print(f"[HierarchyBuilder] Empty summary for {sub_path!r}, skipping section")
+                    continue
+
                 section_summaries.append(
                     (sub_path, summary, chunk_ids, page_start, page_end, start_char, end_char)
                 )
@@ -90,11 +110,19 @@ class HierarchyBuilder:
         )
         doc_overview = await self._summarize_document(doc_name, combined, doc_type)
 
+        print("DOC OVERVIEW", doc_overview)
+        print("SECTION SUMMARIES", section_summaries)
+
         # Embed and upsert
         points: list[PointStruct] = []
 
         for path, summary, chunk_ids, page_start, page_end, start_char, end_char in section_summaries:
-            embedding = await self.embed_model.aget_text_embedding(summary)
+            try:
+                embedding = await self.embed_model.aget_text_embedding(summary)
+            except Exception as e:
+                # One unembeddable summary must cost one section, not the run.
+                print(f"[HierarchyBuilder] Could not embed section {path!r}: {e}")
+                continue
             points.append(PointStruct(
                 id=str(uuid.uuid4()),
                 vector=embedding,
@@ -156,37 +184,51 @@ class HierarchyBuilder:
     ) -> list[tuple[str, list]]:
         """Split an oversized section into character-sized windows (page ranges fail on page-less text)."""
         if len(section_nodes) <= _MAX_SECTION_CHUNKS:
-            return [(path, section_nodes)]
+            total = sum(len(n.text) for n in section_nodes)
+            if total <= _MAX_SECTION_CHARS:
+                return [(path, section_nodes)]
 
-        # Sort nodes by page so windows are contiguous
-        nodes_with_page = []
-        for n in section_nodes:
-            page = n.metadata.get("page", 0)
-            nodes_with_page.append((page, n))
-        nodes_with_page.sort(key=lambda x: x[0])
-
-        if not nodes_with_page:
-            return [(path, section_nodes)]
-
-        min_page = nodes_with_page[0][0]
-        max_page = nodes_with_page[-1][0]
+        # Keep document order: prefer recorded offsets, fall back to page.
+        ordered = sorted(
+            section_nodes,
+            key=lambda n: (
+                n.metadata.get("start_char")
+                if n.metadata.get("start_char") is not None
+                else n.metadata.get("page", 0)
+            ),
+        )
 
         windows: list[tuple[str, list]] = []
-        window_start = min_page
+        current: list = []
+        current_chars = 0
 
-        while window_start <= max_page:
-            window_end = window_start + _PAGES_PER_WINDOW - 1
-            window_nodes = [n for pg, n in nodes_with_page if window_start <= pg <= window_end]
+        def flush():
+            if not current:
+                return
+            pages = [n.metadata.get("page") for n in current if n.metadata.get("page")]
+            label = path or doc_name
+            if pages and min(pages) != max(pages):
+                suffix = f"Pages {min(pages)}-{max(pages)}"
+            elif pages:
+                suffix = f"Page {pages[0]}"
+            else:
+                suffix = f"Part {len(windows) + 1}"
+            windows.append((f"{label} > {suffix}", list(current)))
 
-            if window_nodes:
-                label = path or doc_name
-                window_path = f"{label} > Pages {window_start}-{min(window_end, max_page)}"
-                windows.append((window_path, window_nodes))
-
-            window_start = window_end + 1
+        for node in ordered:
+            size = len(node.text)
+            if current and (
+                current_chars + size > _MAX_SECTION_CHARS
+                or len(current) >= _MAX_SECTION_CHUNKS
+            ):
+                flush()
+                current, current_chars = [], 0
+            current.append(node)
+            current_chars += size
+        flush()
 
         print(f"[HierarchyBuilder] Split oversized section ({len(section_nodes)} chunks, "
-              f"pages {min_page}-{max_page}) into {len(windows)} windows")
+              f"{sum(len(n.text) for n in section_nodes):,} chars) into {len(windows)} windows")
         return windows
 
     @traceable(name="summarize_section", run_type="llm")

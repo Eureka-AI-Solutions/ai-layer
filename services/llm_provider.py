@@ -13,7 +13,12 @@ _PROVIDERS = {
             "fast": "openai/gpt-oss-20b",
             "generation": "openai/gpt-oss-120b",
         },
-        "reasoning_models": {"qwen/qwen3.6-27b"},
+        # reasoning models bill thinking against max_tokens, so hide it and cap effort
+        "reasoning_models": {
+            "qwen/qwen3.6-27b",
+            "openai/gpt-oss-20b",
+            "openai/gpt-oss-120b",
+        },
     },
     "cerebras": {
         "api_base": "https://api.cerebras.ai/v1",
@@ -66,6 +71,12 @@ _MAX_TOKENS = {
     "generation": 8192,
 }
 
+# effort per (preset, model), accepted values differ per model
+_REASONING_EFFORT = {
+    "fast": "low",
+    "generation": "low",
+}
+
 
 def get_llm(preset: str = "fast") -> OpenAILike:
     """llm for a preset, model pins an openrouter model for this call only"""
@@ -77,7 +88,12 @@ def get_llm(preset: str = "fast") -> OpenAILike:
 
     additional_kwargs = {}
     if model in provider.get("reasoning_models", ()):
-        additional_kwargs["extra_body"] = {"reasoning_format": "hidden"}
+        # Groq-specific fields, so they ride along in extra_body.
+        extra_body: dict = {"reasoning_format": "hidden"}
+        effort = _REASONING_EFFORT.get(preset)
+        if effort:
+            extra_body["reasoning_effort"] = effort
+        additional_kwargs["extra_body"] = extra_body
 
     return OpenAILike(
         model=model,
