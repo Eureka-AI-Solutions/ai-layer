@@ -1,5 +1,4 @@
 import httpx
-from typing import AsyncGenerator
 import config
 from models.document import Document
 

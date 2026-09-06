@@ -9,7 +9,6 @@ from docling.document_converter import DocumentConverter
 from docling_core.types.io import DocumentStream
 from llama_index.core.schema import TextNode
 from llama_index.embeddings.openai import OpenAIEmbedding
-from llama_index.llms.openrouter import OpenRouter
 from llama_index.vector_stores.qdrant import QdrantVectorStore
 from llama_index.core import VectorStoreIndex, StorageContext
 from llama_index.core.vector_stores import (
@@ -32,6 +31,7 @@ from llama_index.core import Document as LlamaDocument, Settings
 from models.routing_keys import RoutingKeys
 from services.ingestion.structure_parser import MarkdownStructureParser
 from services.ingestion.hierarchy_builder import HierarchyBuilder, DOC_HIERARCHY_COLLECTION
+from services.ingestion.raptor_builder import RaptorBuilder, DOC_RAPTOR_COLLECTION
 
 
 class DocumentHandler(BaseHandler):
@@ -74,6 +74,18 @@ class DocumentHandler(BaseHandler):
                 field_schema=models.PayloadSchemaType.INTEGER
             )
 
+        # RAPTOR has its own collection so both trees can coexist over one corpus.
+        if not self.qdrant_sync_client.collection_exists(DOC_RAPTOR_COLLECTION):
+            self.qdrant_sync_client.create_collection(
+                collection_name=DOC_RAPTOR_COLLECTION,
+                vectors_config=models.VectorParams(size=self.embed_model.dimensions, distance=models.Distance.COSINE)
+            )
+            self.qdrant_sync_client.create_payload_index(
+                collection_name=DOC_RAPTOR_COLLECTION,
+                field_name="level",
+                field_schema=models.PayloadSchemaType.INTEGER
+            )
+
         self.vector_store = QdrantVectorStore(
             client=self.qdrant_sync_client,
             aclient=self.qdrant_client,
@@ -90,6 +102,7 @@ class DocumentHandler(BaseHandler):
         Settings.llm = get_llm("fast")
 
         self.hierarchy_builder = HierarchyBuilder(self.qdrant_client, self.embed_model)
+        self.raptor_builder = RaptorBuilder(self.qdrant_client, self.embed_model)
 
         # Graph RAG components
         self.knowledge_graph = self._init_knowledge_graph()
@@ -180,11 +193,17 @@ class DocumentHandler(BaseHandler):
                     except Exception as e:
                         print(f"[DocumentHandler] Section graph upsert failed: {e}")
 
-            # trees build in the background, the document stays summarizing until they finish
-            self._spawn_background(
-                self.hierarchy_builder.build(doc_id, document.name, nodes),
-                f"hierarchy build for {doc_id}",
-            )
+            mode = config.HIERARCHY_MODE
+            if mode in ("structural", "both"):
+                self._spawn_background(
+                    self.hierarchy_builder.build(doc_id, document.name, nodes),
+                    f"hierarchy build for {doc_id}",
+                )
+            if mode in ("raptor", "both"):
+                self._spawn_background(
+                    self.raptor_builder.build(doc_id, document.name, nodes),
+                    f"raptor build for {doc_id}",
+                )
             if self.knowledge_graph and nodes:
                 self._spawn_background(
                     self._build_graph(nodes, doc_id), f"graph build for {doc_id}"
@@ -210,6 +229,10 @@ class DocumentHandler(BaseHandler):
             await self.hierarchy_builder.delete_document(document.id)
         except Exception as e:
             print(f"[DocumentHandler] Hierarchy cleanup failed: {e}")
+        try:
+            await self.raptor_builder.delete_document(document.id)
+        except Exception as e:
+            print(f"[DocumentHandler] RAPTOR cleanup failed: {e}")
 
         # Clean up graph
         if self.knowledge_graph:
@@ -263,12 +286,11 @@ class DocumentHandler(BaseHandler):
 
     async def __insert_nodes_if_not_exist(self, document: LlamaDocument, tag_nodes=None) -> list:
         doc_id = document.metadata["id"]
+        # Filter on `id` (ours), not `document_id` (llama-index's per-event ref_doc_id).
         points, _ = await self.qdrant_client.scroll(
             collection_name="user_docs",
             scroll_filter=Filter(
-                should=[
-                    FieldCondition(key="document_id", match=MatchAny(any=[doc_id]))
-                ]
+                must=[FieldCondition(key="id", match=MatchAny(any=[doc_id]))]
             ),
             with_payload=True,
             with_vectors=False,
@@ -276,14 +298,20 @@ class DocumentHandler(BaseHandler):
         )
 
         if points:
-            return [
-                TextNode(
-                    text=json.loads((p.payload or {}).get("_node_content", "{}")).get("text", ""),
-                    metadata=(p.payload or {}).get("metadata", {}),
+            print(f"[DocumentHandler] {doc_id} already indexed "
+                  f"({len(points)} chunks); reusing them")
+            # Qdrant stores metadata flattened at the top level of the payload.
+            reused = []
+            for p in points:
+                payload = dict(p.payload or {})
+                content = json.loads(payload.pop("_node_content", "{}") or "{}")
+                payload.pop("_node_type", None)
+                reused.append(TextNode(
+                    text=content.get("text", ""),
+                    metadata={**(content.get("metadata") or {}), **payload},
                     id_=str(p.id),
-                )
-                for p in points
-            ]
+                ))
+            return reused
 
 
         # Parse into nodes

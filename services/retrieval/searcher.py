@@ -1,5 +1,6 @@
 import json
 
+import config as _cfg
 from langsmith import traceable
 from llama_index.core.retrievers import VectorIndexRetriever, QueryFusionRetriever
 from llama_index.core.retrievers.fusion_retriever import FUSION_MODES
@@ -25,11 +26,12 @@ class DocumentSearcher:
 
     @traceable(name="vector_search", run_type="retriever")
     async def fast_search(
-        self, question: str, document_ids: list[str]
+        self, question: str, document_ids: list[str], top_k: int | None = None
     ) -> list[NodeWithScore]:
+        """returns candidates for a reranker, not the final set"""
         retriever = VectorIndexRetriever(
             index=self.index,
-            similarity_top_k=6,
+            similarity_top_k=top_k or _cfg.VECTOR_CANDIDATES,
             filters=self._make_filters(document_ids),
         )
         return await retriever.aretrieve(question)

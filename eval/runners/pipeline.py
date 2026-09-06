@@ -17,16 +17,27 @@ from clients.api_client import APIClient
 from services.agent.agent_executor import AgentExecutor
 from services.agent.state import AgentState
 from services.llm_provider import get_llm
+from services import instrumentation
 
 from eval.runners.base import RunOutcome
 
 COLLECTION = "user_docs"
 
 
+def _count_sources(nodes) -> dict:
+    """Leaf chunks carry no `source`; summary nodes tag themselves."""
+    counts: dict[str, int] = {}
+    for n in nodes:
+        origin = n.node.metadata.get("source") or "leaf_chunk"
+        counts[origin] = counts.get(origin, 0) + 1
+    return counts
+
+
 class PipelineRunner:
     name = "pipeline"
 
-    def __init__(self, client: AsyncQdrantClient):
+    def __init__(self, client: AsyncQdrantClient, force_strategy: str = ""):
+        self.force_strategy = force_strategy
         self.client = client
         embed = OpenAIEmbedding(
             api_base="https://openrouter.ai/api/v1",
@@ -70,19 +81,26 @@ class PipelineRunner:
         self.agent._msg_id = None
         self.agent._sess_id = None
 
-        state = AgentState(question=question, document_ids=[doc_id], history=[])
+        state = AgentState(question=question, document_ids=[doc_id], history=[],
+                           force_strategy=self.force_strategy)
         started = time.perf_counter()
         try:
-            await self.agent._plan(state)
-            answer = ""
-            async for chunk in self.agent._stream_response(state):
-                answer += chunk
+            with instrumentation.measure_query() as meter:
+                await self.agent._plan(state)
+                answer = ""
+                async for chunk in self.agent._stream_response(state):
+                    answer += chunk
             return RunOutcome(
                 answer=answer.strip(),
                 route=state.route,
                 strategy=state.strategy,
+                depth=state.retrieval_depth,
+                node_sources=_count_sources(state.nodes),
                 contexts=[n.node.get_content() for n in state.nodes],
+                # same citations the dashboard renders, built the same way
+                citations=self.agent.generator.build_citations(state.nodes),
                 latency_ms=int((time.perf_counter() - started) * 1000),
+                meter=meter.as_dict(),
             )
         except Exception as e:
             return RunOutcome(

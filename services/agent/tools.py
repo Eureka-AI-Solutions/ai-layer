@@ -5,11 +5,12 @@ that returns NodeWithScore results.
 
 from langsmith import traceable
 from llama_index.core.schema import NodeWithScore
-from llama_index.core.postprocessor import SentenceTransformerRerank
 
 from services.generation.summarizer import Summarizer
+from services.retrieval.reranker import Reranker
 from services.retrieval.searcher import DocumentSearcher
 from services.retrieval.hierarchical_searcher import HierarchicalSearcher
+from services.retrieval.raptor_searcher import RaptorSearcher
 from services.graph.graph_retriever import GraphRetriever
 from services.graph.knowledge_graph import KnowledgeGraph
 from services.agent.state import AgentState
@@ -26,24 +27,32 @@ class AgentTools:
         summarizer: Summarizer,
         knowledge_graph: KnowledgeGraph | None = None,
         hierarchical_searcher: HierarchicalSearcher | None = None,
+        raptor_searcher: RaptorSearcher | None = None,
+        reranker: Reranker | None = None,
+        rerank_top_n: int = 6,
     ):
         self.searcher = searcher
         self.web_searcher = web_searcher
         self.graph_retriever = GraphRetriever(knowledge_graph) if knowledge_graph else None
         self.hierarchical_searcher = hierarchical_searcher
+        # None unless HIERARCHY_MODE selects RAPTOR; then "raptor_search" is never chosen.
+        self.raptor_searcher = raptor_searcher
         self.summarizer = summarizer
+        # Injected; a disabled reranker is a pass-through Reranker, never None.
+        self.reranker = reranker or Reranker(backend="off")
+        self.rerank_top_n = rerank_top_n
 
     async def vector_search(self, state: AgentState) -> list[NodeWithScore]:
         nodes = await self.searcher.fast_search(
             state.current_query, state.document_ids
         )
-        return nodes
+        return await self.reranker.rerank(state.current_query, nodes, self.rerank_top_n)
 
     async def hybrid_search(self, state: AgentState) -> list[NodeWithScore]:
         nodes = await self.searcher.hybrid_search(
             state.current_query, state.document_ids
         )
-        return nodes
+        return await self.reranker.rerank(state.current_query, nodes, self.rerank_top_n)
 
     async def graph_search(self, state: AgentState) -> list[NodeWithScore]:
         """Search the knowledge graph for entity relationships."""
@@ -80,7 +89,24 @@ class AgentTools:
             # No hierarchy data yet - fall back to hybrid
             return await self.hybrid_search(state)
 
+        # rerank chunks only, summary nodes are one per section already
+        if depth == "chunks":
+            return await self.reranker.rerank(state.current_query, nodes, self.rerank_top_n)
         return nodes
+
+    async def raptor_search(self, state: AgentState) -> list[NodeWithScore]:
+        """collapsed-tree retrieval: one query across leaves and every summary level"""
+        if not self.raptor_searcher:
+            return await self.hybrid_search(state)
+
+        nodes, depth = await self.raptor_searcher.search(
+            state.current_query, state.document_ids
+        )
+        state.retrieval_depth = depth
+
+        if not nodes:
+            return await self.hybrid_search(state)
+        return await self.reranker.rerank(state.current_query, nodes, self.rerank_top_n)
 
     async def web_search(self, state: AgentState) -> list[NodeWithScore]:
         nodes, _ = await self.web_searcher.search(state.current_query)
@@ -101,6 +127,9 @@ class AgentTools:
         if route == "summarization":
             return "global_summary"
         if route in ("conceptual", "multi_hop", "comparison"):
+            # Exactly one tree is wired in per run.
+            if self.raptor_searcher:
+                return "raptor_search"
             if self.hierarchical_searcher:
                 return "hierarchical_search"
             if self.graph_retriever and route in ("multi_hop", "comparison"):
@@ -116,6 +145,7 @@ class AgentTools:
             "graph_search": self.graph_search,
             "hybrid_graph_search": self.hybrid_graph_search,
             "hierarchical_search": self.hierarchical_search,
+            "raptor_search": self.raptor_search,
             "global_summary": self.summarization,
             "web_search": self.web_search,
         }.get(strategy)

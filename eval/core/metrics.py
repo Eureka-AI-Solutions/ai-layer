@@ -9,7 +9,8 @@ THRESHOLDS = {
     "faithfulness": 0.75,
     "answer_relevancy": 0.80,
     "context_precision": 0.70,
-    "context_recall": 0.80,
+    # share of must_include facts the answer conveys, not ragas context_recall
+    "key_fact_recall": 0.80,
     "answer_correctness": 0.70,
 }
 
@@ -75,9 +76,9 @@ def aggregate(values: Sequence[float]) -> float:
     return round(mean(values), 3) if values else 0.0
 
 
-def failing(scores: dict[str, float]) -> list[str]:
+def failing(scores: dict[str, float | None]) -> list[str]:
     """Metric names below their published threshold; a None metric was not applicable and is skipped."""
     return [
         name for name, threshold in THRESHOLDS.items()
-        if name in scores and scores[name] < threshold
+        if scores.get(name) is not None and scores[name] < threshold
     ]

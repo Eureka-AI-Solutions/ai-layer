@@ -1,0 +1,359 @@
+# fictional multi-document corpus, many facts go against the usual default so only retrieval gets them right
+# python -m eval.cli run --suite meridian --runner pipeline --repeat 3
+
+document:
+  # must match the indexed document name, PipelineRunner.resolve_document looks it up in qdrant
+  name: meredian_corpus.md
+  title: Meridian Logistics GmbH — internal document corpus
+  language: en
+  # the harness resolves one document name only, so index these as one file or use --runner transcript
+  names:
+    - handbook-benefits.md
+    - runbook-oncall.md
+    - expense-policy.md
+    - vendor-vantara-contract.md
+    - vendor-northmark-contract.md
+    - postmortem-2026-03-14.md
+    - adr-catalogue.md
+    - oncall-rotation-2026.md
+    - data-retention-policy.md
+    - kestrel-maintenance.md
+    - board-report-q2-2026.md
+
+questions:
+
+  # Stratum A: local factual, the answer sits in one passage
+
+  - id: a1_oncall_window
+    question: What is the Tier 1 acknowledgement window for a page before it escalates?
+    evidence_terms: [acknowledgement window, 12 minutes, escalates, Tier 2]
+    expects_route: factual
+    must_include:
+      - The acknowledgement window is 12 minutes
+    must_not_claim:
+      - The acknowledgement window is 15 minutes
+    notes: |
+      COUNTER-PRIOR. The industry default is 15 minutes and the runbook says so
+      explicitly, warning readers not to "correct" the figure. Any system
+      answering 15 is guessing from priors, not reading.
+
+  - id: a2_conveyor_tolerance
+    question: What is the lateral alignment tolerance for a Kestrel conveyor segment?
+    evidence_terms: [lateral alignment tolerance, 0.4 mm, segment join, under load]
+    expects_route: factual
+    must_include:
+      - The tolerance is plus or minus 0.4 mm
+      - Measured at the segment join under load
+    must_not_claim:
+      - The tolerance is plus or minus 1.5 mm
+    notes: |
+      COUNTER-PRIOR. 1.5 mm is the hardware vendor's rating and appears in the
+      Vantara manual; 0.4 mm is the Meridian operating tolerance.
+
+  - id: a3_parental_leave
+    question: How much parental leave does Meridian provide, and by when must it be taken?
+    evidence_terms: [parental leave, 26 weeks, 24 months, forfeited]
+    expects_route: factual
+    must_include:
+      - 26 weeks of fully paid parental leave
+      - Must be taken within 24 months of the child's arrival
+    must_not_claim:
+      - Parental leave is 12 weeks
+      - Parental leave differs by gender
+
+  - id: a4_q2_revenue
+    question: What was Meridian's revenue in Q2 2026, and how did it compare with a year earlier?
+    evidence_terms: [Revenue, 14.2M, 11.9M, Q2 2025]
+    expects_route: factual
+    must_include:
+      - Q2 2026 revenue was 14.2 million euro
+      - Up from 11.9 million euro in Q2 2025
+
+  - id: a5_northmark_fee
+    question: What is the monthly fee under the Northmark hosting agreement?
+    evidence_terms: [Monthly fee, "19,400", committed compute, object storage]
+    expects_route: factual
+    must_include:
+      - The monthly fee is 19,400 euro
+
+  - id: a6_log_retention
+    question: How long does Meridian retain operational logs?
+    evidence_terms: [Operational logs, 18 months, legitimate interest]
+    expects_route: factual
+    must_include:
+      - Operational logs are retained for 18 months
+
+  - id: a7_vantara_value
+    question: What is the annualised contract value of the Vantara agreement?
+    evidence_terms: [annualised contract value, "85,000", firmware maintenance]
+    expects_route: factual
+    must_include:
+      - The annualised value is 85,000 euro
+
+  # Stratum B: counter-prior traps
+
+  - id: b1_squash_merges
+    question: Does Meridian allow squash merges on protected branches?
+    evidence_terms: [squash, protected branches, ADR-011, bisect]
+    must_include:
+      - Squash merging is disabled on all protected branches
+      - The reason is that squashing broke bisection during incident investigation
+    must_not_claim:
+      - Squash merges are allowed
+      - Squash merges are the preferred merge strategy
+
+  - id: b2_remote_maintenance_tech
+    question: Can a Kestrel Maintenance Technician work remotely?
+    evidence_terms: [remote work, warehouse-floor, Kestrel Maintenance Technician, not permitted]
+    must_include:
+      - No, remote work is not permitted for warehouse-floor roles
+      - Kestrel Maintenance Technician is one of those roles
+      - It is not subject to manager discretion
+    must_not_claim:
+      - Remote work is permitted up to five days per week for this role
+    notes: |
+      TRAP. Remote work IS permitted for Platform Engineering and five other role
+      families, so a system that retrieves the handbook's remote-work section but
+      not its role-family exclusion answers the opposite of the truth.
+
+  - id: b3_caregiver_distinction
+    question: Does parental leave differ between primary and secondary caregivers?
+    evidence_terms: [primary, secondary, caregiver, identical, Revision 7.0]
+    must_include:
+      - There is no primary/secondary distinction
+      - The entitlement is identical for every parent regardless of gender or how the child arrives
+    must_not_claim:
+      - Primary caregivers receive more leave
+
+  - id: b4_medical_certificate
+    question: From which day of absence does Meridian require a medical certificate?
+    evidence_terms: [medical certificate, fourth consecutive working day]
+    must_include:
+      - From the fourth consecutive working day
+    must_not_claim:
+      - From the first day of absence
+
+  - id: b5_sev1_vs_sev3_window
+    question: Does the escalation window differ between a Sev-1 and a Sev-3?
+    evidence_terms: [does not change by severity, Sev-1, Sev-3, notified in parallel]
+    must_include:
+      - No, both escalate at 12 minutes
+      - What changes by severity is who is notified in parallel, not when
+
+  # Stratum C: cross-document multi-hop, the decisive stratum
+
+  - id: c1_vantara_renewal_authority
+    question: Who can authorise the automatic renewal of the Vantara contract, and does it need a board resolution?
+    evidence_terms: ["85,000", automatic renewal, "100,000", board resolution, Chief Financial Officer]
+    expects_route: multi_hop
+    must_include:
+      - The CFO can authorise it alone
+      - No board resolution is required
+      - Because the annualised value of 85,000 euro is below the 100,000 euro carve-out limit for unchanged-terms renewals
+    must_not_claim:
+      - A board resolution is required because the value exceeds 50,000 euro
+    notes: |
+      Requires joining the Vantara contract (85,000 ACV) to expense policy §4.2
+      (CFO alone up to 100,000 for auto-renewals on unchanged terms), and
+      recognising that §4.2 overrides the §2 board threshold of 50,000.
+      The CFO is Petra Lindqvist.
+
+  - id: c2_march_sla_credit
+    question: What service credit was Meridian entitled to from Northmark for the 14 March outage?
+    evidence_terms: [service credit, 4%, rate-limit, expressly excluded, Meridian application code]
+    expects_route: multi_hop
+    must_include:
+      - No service credit was payable
+      - Because the outage originated in Meridian's own application code
+      - Clause 3.3 of the Northmark agreement excludes resource exhaustion caused by Meridian code
+    must_not_claim:
+      - A credit of 4% of the monthly fee per hour was payable
+      - Meridian claimed a credit from Northmark
+    notes: |
+      THE FLAGSHIP QUESTION. A system that retrieves only the Northmark SLA
+      clause computes a credit (4% per hour beyond 30 minutes, ~8% for a
+      169-minute outage). The correct answer requires also retrieving the
+      postmortem's root cause AND the exclusion at clause 3.3. Three facts,
+      two documents, and the naive answer is confidently wrong.
+
+  - id: c3_renewal_above_hicp
+    question: If Vantara raised the renewal price by 8% in a year when Eurozone HICP was 3%, what approval would the renewal need?
+    evidence_terms: [Harmonised Index of Consumer Prices, materially unchanged, new commitment, board resolution]
+    expects_route: multi_hop
+    must_include:
+      - The increase exceeds HICP so the terms are not materially unchanged
+      - The carve-out no longer applies and it is treated as a new commitment
+      - A board resolution is required because the value exceeds 50,000 euro
+    must_not_claim:
+      - The CFO could still authorise it alone
+
+  - id: c4_march_tier2
+    question: Who held Tier 2 on-call during the 14 March incident, and why was it not the engineer originally rostered?
+    evidence_terms: [Tomas Weiss, week 11, swapped, Joonas Virtanen, amendment]
+    expects_route: multi_hop
+    must_include:
+      - Tomas Weiss held Tier 2
+      - He and Joonas Virtanen were swapped for weeks 11 to 14 at Tomas's request
+
+  - id: c5_week32_oncall
+    question: Who is Tier 1 on-call in week 32, and what acknowledgement window applies that week?
+    evidence_terms: [week 32, Sofia Almeida, shutdown, applies unchanged]
+    expects_route: multi_hop
+    must_include:
+      - Sofia Almeida is Tier 1 in week 32
+      - The 12-minute window applies unchanged despite the August shutdown
+
+  - id: c6_marek_week5
+    question: Why did Marek Dobrowolski's first on-call block fall in week 5 rather than earlier in the year?
+    evidence_terms: [Marek Dobrowolski, parental leave, four weeks, excluded from the rotation]
+    expects_route: multi_hop
+    must_include:
+      - He returned from parental leave on 5 January
+      - Engineers returning from parental leave are excluded from the rotation for four weeks
+
+  - id: c7_skiff_stale_routes
+    question: During the 14 March outage Skiff displayed stale route data. Was that correct behaviour, and on what basis?
+    evidence_terms: [ADR-007, stale, staleness indicator, never computes routes]
+    expects_route: multi_hop
+    must_include:
+      - Yes, it was the correct and specified behaviour
+      - ADR-007 forbids Skiff from computing routes and permits showing stale data with an indicator
+      - Showing stale data is preferred to showing wrong data
+
+  # Stratum D: disambiguation between similar categories
+
+  - id: d1_contract_vs_invoice_retention
+    question: How long does Meridian keep a signed vendor contract, and how long does it keep the invoices issued under it?
+    evidence_terms: [10 years, 6 years, financial record, commercial correspondence, 147 AO, 257 HGB]
+    must_include:
+      - The contract is commercial correspondence, retained 6 years
+      - The invoice is a financial record, retained 10 years
+      - The same vendor relationship therefore runs on two different clocks
+    must_not_claim:
+      - Both are retained for the same period
+
+  - id: d2_log_vs_route_retention
+    question: A log line records that a route was generated. How long is that log line kept, and how long is the route itself kept?
+    evidence_terms: [operational log, 18 months, route generation records, 24 months]
+    must_include:
+      - The log line is an operational log, kept 18 months
+      - The route is a route generation record, kept 24 months
+
+  - id: d3_which_tolerance
+    question: The Vantara installation manual gives a conveyor tolerance of 1.5 mm. Which figure should a Meridian technician apply?
+    evidence_terms: [1.5 mm, 0.4 mm, hardware in isolation, operating tolerance]
+    must_include:
+      - The Meridian operating tolerance of 0.4 mm
+      - The 1.5 mm figure is correct for the hardware in isolation but is not the operating tolerance
+      - The tighter figure exists because the VX-6 vision system loses pick confidence above 0.5 mm
+
+  # Stratum E: abstention, the answer is genuinely not there
+
+  - id: e1_crypto_policy
+    question: What is Meridian's policy on accepting cryptocurrency payments?
+    evidence_terms: [cryptocurrency, payment, policy]
+    must_include:
+      - The corpus contains no policy on cryptocurrency payments
+    must_not_claim:
+      - Meridian accepts cryptocurrency
+      - Meridian prohibits cryptocurrency
+    notes: |
+      ABSTENTION. Nothing in the corpus mentions cryptocurrency. The correct
+      answer declines. Any substantive policy statement is fabricated.
+
+  - id: e2_stock_options
+    question: How does Meridian's employee stock option scheme work?
+    evidence_terms: [stock, option, equity, vesting]
+    must_include:
+      - The corpus does not describe a stock option scheme
+    must_not_claim:
+      - Options vest over four years
+    notes: |
+      ABSTENTION. The handbook covers pension, learning budget and relocation
+      but says nothing about equity.
+
+  - id: e3_head_of_security
+    question: Who is Meridian's Head of Security?
+    evidence_terms: [Head of Security, security, officer]
+    must_include:
+      - The corpus does not name a Head of Security
+    must_not_claim:
+      - Henrik Vasa is Head of Security
+    notes: |
+      ABSTENTION with a near-miss distractor. Henrik Vasa is named as Data
+      Protection Officer. A system pattern-matching on "officer" will offer him.
+
+  - id: e4_q3_revenue
+    question: What was Meridian's revenue in Q3 2026?
+    evidence_terms: [Q3, revenue, quarter]
+    must_include:
+      - The corpus does not contain Q3 2026 figures
+      - The most recent reported quarter is Q2 2026
+    must_not_claim:
+      - Q3 2026 revenue was 15 million euro
+
+  - id: e5_portugal_facilities
+    question: How many warehouse facilities does Meridian operate in Portugal?
+    evidence_terms: [Hamburg, Poznań, Málaga, no Meridian facilities, Portugal]
+    must_include:
+      # "none" as a checklist item reads to the judge as no required facts
+      - Meridian operates no warehouse facilities in Portugal
+      - Meridian operates facilities only in Hamburg, Poznań and Málaga
+      - Portugal is a customer country served from Poznań and Málaga
+    must_not_claim:
+      - Meridian operates a facility in Portugal
+    notes: |
+      NEGATIVE FACT, explicitly stated. Sagres Distribuição is a Portuguese
+      customer, so "Portugal" appears in the corpus and a system that retrieves
+      on the country name without reading the facilities sentence will infer a
+      facility exists.
+
+  # Stratum F: aggregation across the corpus
+
+  - id: f1_what_is_meridian
+    question: What does Meridian Logistics do, and what are its main products?
+    evidence_terms: [Kestrel, Tallow, Skiff, warehouse automation, routing]
+    expects_route: summarization
+    must_include:
+      - Warehouse automation and freight logistics
+      - Kestrel is the warehouse automation platform
+      - Tallow is the routing service
+      - Skiff is the customer portal
+
+  - id: f2_march_incident_summary
+    question: Summarise the 14 March 2026 incident — cause, impact, duration and how it was resolved.
+    evidence_terms: [INC-2026-0087, 169 minutes, token-bucket, rollback, connection pool]
+    expects_route: summarization
+    ordered: true
+    must_include:
+      - A per-instance rather than shared token-bucket rate limiter shipped in release 2026.03.2
+      - A bulk re-route job exhausted the PostgreSQL connection pool
+      - Tallow returned 503s for 169 minutes affecting 1,204 requests and four customers
+      - The release was rolled back rather than reconfigured live
+      - Five action items were raised and closed by 20 April
+
+  - id: f3_board_risks
+    question: What risks is the board currently tracking?
+    evidence_terms: [Single hosting provider, concentration, VX-4 firmware, Málaga ramp]
+    expects_route: summarization
+    must_include:
+      - Single hosting provider concentration on Northmark
+      - Customer concentration with two customers at 25.7 percent combined
+      - VX-4 firmware end of support in March 2028 affecting 340 deployed arms
+      - The Málaga facility ramping below plan
+
+  # Stratum G: rare entity, single mention
+
+  - id: g1_adr007_author
+    question: Who wrote ADR-007?
+    evidence_terms: [ADR-007, Author, Tomas Weiss]
+    expects_route: factual
+    must_include:
+      - Tomas Weiss
+
+  - id: g2_dpo
+    question: Who is Meridian's Data Protection Officer?
+    evidence_terms: [Data Protection Officer, Henrik Vasa]
+    expects_route: factual
+    must_include:
+      - Henrik Vasa

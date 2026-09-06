@@ -48,6 +48,19 @@ def available() -> list[str]:
     return sorted(p.stem for p in SUITES_DIR.glob("*.yaml"))
 
 
+def _strings(raw, path: Path, case_id: str, field: str) -> list[str]:
+    """yaml splits [fee, 19,400] on both commas, so every term must be a string"""
+    items = list(raw or [])
+    bad = [v for v in items if not isinstance(v, str)]
+    if bad:
+        raise SystemExit(
+            f"{path}: case {case_id!r}, {field} contains non-string value(s): {bad}.\n"
+            f"A number written with a thousands separator inside a flow sequence is "
+            f"split on the comma — write it as \"19,400\" in quotes, or use a block list."
+        )
+    return items
+
+
 def load(name_or_path: str) -> Suite:
     path = Path(name_or_path)
     if not path.exists():
@@ -76,9 +89,9 @@ def load(name_or_path: str) -> Suite:
         cases.append(Case(
             id=raw["id"],
             question=raw["question"],
-            evidence_terms=list(raw.get("evidence_terms") or []),
-            must_include=list(raw.get("must_include") or []),
-            must_not_claim=list(raw.get("must_not_claim") or []),
+            evidence_terms=_strings(raw.get("evidence_terms"), path, raw["id"], "evidence_terms"),
+            must_include=_strings(raw.get("must_include"), path, raw["id"], "must_include"),
+            must_not_claim=_strings(raw.get("must_not_claim"), path, raw["id"], "must_not_claim"),
             ordered=bool(raw.get("ordered")),
             expects_route=raw.get("expects_route", "") or "",
             notes=raw.get("notes", "") or "",

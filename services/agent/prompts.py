@@ -8,7 +8,7 @@ STRATEGY_LABELS = {
     "graph_search": "Searching knowledge graph",
     "hybrid_graph_search": "Searching documents and knowledge graph",
     "hierarchical_search": "Scanning document structure",
-    "global_summary": "Summarazing documents",
+    "global_summary": "Summarizing documents",
     "web_search": "Searching web"
 }
 
@@ -113,8 +113,12 @@ Question: {question}
 Section summaries:
 {summaries}
 
-Summaries suffice for questions about substance and structure; the full text is needed
-for exact wording, figures, or fine detail the summaries only allude to.
+Summaries suffice only for questions about a document's overall substance and structure.
+The full text is needed whenever the answer turns on a specific value, a comparison between
+two things, a negation or exception, a name, or any detail a summary would compress away.
+
+If in doubt, ask for the full text: answering from a summary that merely alludes to the
+answer produces confident statements the source does not support.
 
 Reply with exactly one word:
 - "sufficient" — the summaries support an accurate answer
@@ -180,16 +184,20 @@ Section summaries:
 
 Overview:"""
 
-MAP_SUMMARIZE_PROMPT = """Summarize the following section of a document in 2-3 concise sentences. Capture the key facts, concepts, and important details. Keep the same language as the original.
+# A cluster has no shared heading, and concrete identifiers must survive the summary.
+RAPTOR_CLUSTER_SUMMARY_PROMPT = """Summarize what these {count} related passages collectively cover.
 
-Section:
-{chunk}
+Write 4-6 sentences in the language of the passages.
+
+Keep every specific identifier that appears: names, roles, numeric values with
+their units, dates, document and section references. Do not generalize them away
+— "a short acknowledgement window" is useless where "12 minutes" is correct.
+
+Do not describe the passages ("these excerpts discuss..."); state what they say.
+Where the passages cover unrelated matters, summarize each rather than forcing a
+single theme.
+
+Passages:
+{content}
 
 Summary:"""
-
-REDUCE_SUMMARIZE_PROMPT = """You are given summaries of different sections from a document titled "{doc_name}". Combine them into one coherent, well-structured description of the entire document.
-
-Section summaries:
-{summaries}
-
-Write a comprehensive yet concise description that covers all major topics, key points, and the overall purpose of the document. Structure it clearly with natural paragraphs. Keep the same language as the source material."""

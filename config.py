@@ -1,9 +1,9 @@
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 
 load_dotenv()
 
-PSQL_DATABASE_URL = os.getenv("PSQL_DATABASE_URL")
 QDRANT_STORE_URL = os.getenv("QDRANT_STORE_URL")
 
 RABBITMQ_URL = os.getenv("RABBITMQ_URL", "")
@@ -34,3 +34,19 @@ LANGSMITH_API_KEY = os.getenv("LANGSMITH_API_KEY", "")
 NEO4J_URI = os.getenv("NEO4J_URI", "") # empty for now
 NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
 NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "neo4jpassword")
+
+# cross-encoder reranking: flashrank (cpu, onnx), mxbai (heavier) or off
+RERANKER_BACKEND = os.getenv("RERANKER_BACKEND", "flashrank")
+RERANKER_MODEL = os.getenv("RERANKER_MODEL", "")
+RERANKER_TOP_N = int(os.getenv("RERANKER_TOP_N", "6"))
+VECTOR_CANDIDATES = int(os.getenv("VECTOR_CANDIDATES", "6"))
+# flashrank caches to /tmp by default, which macos clears
+RERANKER_CACHE_DIR = os.getenv(
+    "RERANKER_CACHE_DIR", str(Path.home() / ".cache" / "flashrank")
+)
+
+HIERARCHY_MODE = os.getenv("HIERARCHY_MODE", "both")
+
+EVAL_JUDGE_MODEL = os.getenv("EVAL_JUDGE_MODEL", "")
+EVAL_JUDGE_API_BASE = os.getenv("EVAL_JUDGE_API_BASE", "https://openrouter.ai/api/v1")
+EVAL_JUDGE_API_KEY = os.getenv("EVAL_JUDGE_API_KEY", "") or OPEN_ROUTER_API_KEY

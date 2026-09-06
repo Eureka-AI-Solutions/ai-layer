@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 from typing import Any
 
 from llama_index_instrumentation.event_handlers.base import BaseEventHandler
-from llama_index.core.schema import TextNode
 from llama_index_instrumentation.base.event import BaseEvent
 from llama_index.core.instrumentation.events.llm import (
     LLMCompletionEndEvent,
@@ -91,24 +90,19 @@ class LangSmithEventHandler(BaseEventHandler):
             else event.str_or_query_bundle.query_str
         )
         
-        docs: list[dict[str, Any]] = []
-        for n in event.nodes[:10]:
-            # 1. Determine the text for THIS specific node
-            if hasattr(n.node, "get_content"):
-                node_text = n.node.get_content()[:300]
-            elif hasattr(n.node, "text"):
-                node_text = getattr(n.node, "text")[:300]
-            else:
-                node_text = ""
+        def _text(node) -> str:
+            if hasattr(node, "get_content"):
+                return node.get_content()[:300]
+            return getattr(node, "text", "")[:300]
 
-            docs = [
-                {
-                    "text": node_text,
-                    "score": round(n.score, 4) if n.score else None,
-                    "source": n.node.metadata.get("name", ""),
-                }
-                for n in event.nodes[:10]
-            ]
+        docs: list[dict[str, Any]] = [
+            {
+                "text": _text(n.node),
+                "score": round(n.score, 4) if n.score else None,
+                "source": n.node.metadata.get("name", ""),
+            }
+            for n in event.nodes[:10]
+        ]
 
         now = datetime.now(timezone.utc)
         child = parent.create_child(

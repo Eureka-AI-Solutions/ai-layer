@@ -1,4 +1,5 @@
 import re
+import time
 from typing import AsyncGenerator
 
 from langsmith import traceable
@@ -20,22 +21,27 @@ from services.agent.prompts import (
     UPDATE_CHAT_TITLE_PROMPT,
     TITLE_UNCHANGED_CONSTANT
 )
+from services import instrumentation
+from services.retrieval.reranker import Reranker, get_reranker
 from services.retrieval.searcher import DocumentSearcher
 from services.retrieval.hierarchical_searcher import HierarchicalSearcher
+from services.retrieval.raptor_searcher import RaptorSearcher
 from services.generation.generator import AnswerGenerator
 from services.generation.summarizer import Summarizer
 from services.web.web_searcher import WebSearcher
 from services.graph.knowledge_graph import KnowledgeGraph
 from services.llm_provider import get_llm
+import config as _cfg
+
 
 
 VALID_ROUTES = ("conversational", "factual", "conceptual", "multi_hop", "comparison", "summarization", "web")
 CRAG_VERDICTS = ("correct", "ambiguous", "incorrect")
 
-_CRAG_CHUNK_CHARS = 1500
+# the grader sees whole chunks up to a total budget, a mid-chunk cut can flip the verdict
+_CRAG_TOTAL_CHARS = 18_000
 _CRAG_MAX_CHUNKS = 5
 
-# Strategy fallback order - hierarchical first, then progressively broader
 FALLBACK_STRATEGIES = ["hierarchical_search", "hybrid_search", "vector_search", "global_summary", "web_search"]
 GRAPH_STRATEGIES = ["hybrid_graph_search", "graph_search"]
 
@@ -50,6 +56,7 @@ class AgentExecutor:
         qdrant_client: AsyncQdrantClient,
         api_client: APIClient,
         knowledge_graph: KnowledgeGraph | None = None,
+        reranker: Reranker | None = None,
     ):
         self._msg_id = None
         self._sess_id = None
@@ -75,18 +82,39 @@ class AgentExecutor:
             searcher=self.searcher,
         )
 
+        # One tree is wired in; with "both" built, RAPTOR is the arm under test.
+        self.raptor_searcher = (
+            RaptorSearcher(
+                qdrant_client=qdrant_client,
+                embed_model=_embed,
+                searcher=self.searcher,
+            )
+            if _config.HIERARCHY_MODE in ("raptor", "both") else None
+        )
+        # `global_summary` needs section summaries in document order, which only the structural tree has.
+        self.fallback_strategies = list(FALLBACK_STRATEGIES)
+        if self.raptor_searcher:
+            self.fallback_strategies[0] = "raptor_search"
+
         self.summarizer = Summarizer(
             qdrant_client=qdrant_client,
             hierarchical_searcher=self.hierarchical_searcher,
             fast_searcher=self.searcher
         )
-   
+
+        self.reranker = reranker or get_reranker(
+            _cfg.RERANKER_BACKEND, _cfg.RERANKER_MODEL
+        )
+
         self.tools = AgentTools(
             searcher=self.searcher,
             web_searcher=self.web_searcher,
             knowledge_graph=knowledge_graph,
             hierarchical_searcher=self.hierarchical_searcher,
-            summarizer=self.summarizer
+            raptor_searcher=self.raptor_searcher,
+            summarizer=self.summarizer,
+            reranker=self.reranker,
+            rerank_top_n=_cfg.RERANKER_TOP_N,
         )
         self.api_client = api_client
 
@@ -172,8 +200,10 @@ class AgentExecutor:
     @traceable(name="plan", run_type="chain")
     async def _plan(self, state: AgentState):
         """Route + retrieve. Returns a dict describing the action taken."""
-        await self._condense_question(state)
-        await self._route(state)
+        with instrumentation.stage("condense"):
+            await self._condense_question(state)
+        with instrumentation.stage("route"):
+            await self._route(state)
 
         if state.strategy == "direct_answer":
             return
@@ -183,13 +213,15 @@ class AgentExecutor:
             print(f"[Agent] Iteration {state.iteration}/{state.max_iterations}, " f"strategy={state.strategy}")
 
             await self._emit_step(STRATEGY_LABELS.get(state.strategy, "Retrieving context"))
-            state.nodes = await self.tools.execute(state.strategy, state)
+            with instrumentation.stage("retrieve"):
+                state.nodes = await self.tools.execute(state.strategy, state)
 
             state.strategies_tried.append(state.strategy)
 
             if state.nodes and self._should_grade(state.strategy):
                 await self._emit_step("Checking the sources")
-                await self._crag_evaluate(state)
+                with instrumentation.stage("grade"):
+                    await self._crag_evaluate(state)
                 print(f"[Agent] CRAG verdict: {state.crag_verdict} "
                       f"(confidence {state.confidence:.2f}) for {state.strategy}")
                 if state.crag_verdict == "incorrect":
@@ -202,7 +234,8 @@ class AgentExecutor:
                     state.strategy = next_strategy
                 else:
                     await self._emit_step("Reformulating query")
-                    await self._reformulate(state)
+                    with instrumentation.stage("reformulate"):
+                        await self._reformulate(state)
                     state.strategy = "hybrid_search"
             else:
                 break
@@ -233,6 +266,19 @@ class AgentExecutor:
         state.standalone_question = rewritten
 
     @staticmethod
+    def _crag_chunks(nodes: list) -> str:
+        """render every chunk the generator will see for the grader"""
+        parts: list[str] = []
+        used = 0
+        for node in nodes[:_CRAG_MAX_CHUNKS]:
+            text = node.text
+            if parts and used + len(text) > _CRAG_TOTAL_CHARS:
+                break
+            parts.append(f"[Chunk {len(parts) + 1}]\n{text[:_CRAG_TOTAL_CHARS]}")
+            used += len(text)
+        return "\n\n".join(parts)
+
+    @staticmethod
     def _should_grade(strategy: str) -> bool:
         """summaries aren't graded, they are about the document by definition"""
         return strategy not in ("global_summary", "direct_answer")
@@ -240,6 +286,12 @@ class AgentExecutor:
     @traceable(name="route", run_type="llm")
     async def _route(self, state: AgentState) -> dict:
         """classify the query and pick the first strategy, a pin overrides it"""
+        if state.force_strategy:
+            state.route = "forced"
+            state.strategy = state.force_strategy
+            print(f"[Agent] Strategy forced: {state.strategy}")
+            return {"route": state.route, "strategy": state.strategy}
+
         prompt = ROUTE_PROMPT.format(question=state.question)
         result = (await self.fast_llm.acomplete(prompt)).text.strip().lower()
         route = result if result in VALID_ROUTES else "conceptual"
@@ -265,10 +317,7 @@ class AgentExecutor:
             return
 
         # don't put reranker scores in the prompt, they're raw logits
-        chunks_text = "\n\n".join(
-            f"[Chunk {i+1}]\n{n.text[:_CRAG_CHUNK_CHARS]}"
-            for i, n in enumerate(state.nodes[:_CRAG_MAX_CHUNKS])
-        )
+        chunks_text = self._crag_chunks(state.nodes)
         prompt = CRAG_EVAL_PROMPT.format(
             question=state.current_query,
             chunks=chunks_text,
@@ -283,13 +332,19 @@ class AgentExecutor:
                     break
         except Exception as e:
             print(f"[Agent] CRAG evaluation failed: {e}")
-            avg_score = sum(n.score or 0 for n in state.nodes) / len(state.nodes)
-            if avg_score > 0:
-                state.crag_verdict = "correct"
-            elif avg_score > -5:
+            # grader failed: fall back to the reranker score, rrf ranks carry no relevance
+            scored = [n for n in state.nodes if n.node.metadata.get("rerank_score") is not None]
+            if not scored:
                 state.crag_verdict = "ambiguous"
             else:
-                state.crag_verdict = "incorrect"
+                best = max(n.node.metadata["rerank_score"] for n in scored)
+                normalised = best if 0.0 <= best <= 1.0 else 1.0 / (1.0 + pow(2.718281828, -best))
+                if normalised >= 0.5:
+                    state.crag_verdict = "correct"
+                elif normalised >= 0.05:
+                    state.crag_verdict = "ambiguous"
+                else:
+                    state.crag_verdict = "incorrect"
 
         # Confidence: based on CRAG verdict (the LLM evaluation is the real signal)
         verdict_confidence = {"correct": 0.9, "ambiguous": 0.5, "incorrect": 0.1}
@@ -333,7 +388,7 @@ class AgentExecutor:
 
     def _next_strategy(self, state: AgentState) -> str | None:
         """Return next untried strategy, or None."""
-        strategies = FALLBACK_STRATEGIES.copy()
+        strategies = getattr(self, "fallback_strategies", FALLBACK_STRATEGIES).copy()
         if self.has_graph:
             strategies.extend(GRAPH_STRATEGIES)
         for s in strategies:
@@ -344,11 +399,20 @@ class AgentExecutor:
     async def _stream_response(self, state: AgentState) -> AsyncGenerator[str, None]:
         """Generate answer, collecting text for self-RAG check after streaming."""
         print("> Streaming response...")
+        selected = self.generator.select_source_nodes(state.nodes)
+        instrumentation.note_context(
+            chars=sum(len(n.text) for n in selected),
+            nodes=len(selected),
+        )
+
         full_text = ""
+        _gen_started = time.perf_counter()
         async for chunk in self.generator.generate_stream(
             question=state.question,
             nodes=state.nodes,
             history=state.history,
         ):
+            instrumentation.mark_first_token()
             full_text += chunk
             yield chunk
+        instrumentation.record_stage("generate", (time.perf_counter() - _gen_started) * 1000)

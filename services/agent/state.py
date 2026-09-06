@@ -20,12 +20,13 @@ class AgentState:
     # The follow-up resolved against `history`; retrieval searches this.
     standalone_question: str = ""
 
+    # Pins the initial strategy (eval harness or per-message focus); conversational turns still short-circuit.
+    force_strategy: str = ""
     route: str = ""
     strategy: str = ""  # current retrieval strategy being tried
 
     # Retrieved context
     nodes: list[NodeWithScore] = field(default_factory=list)
-    web_results: list[dict] = field(default_factory=list)
 
     # CRAG evaluation
     crag_verdict: str = ""  # "correct", "ambiguous", "incorrect"
@@ -40,7 +41,7 @@ class AgentState:
     strategies_tried: list[str] = field(default_factory=list)
     reformulated_queries: list[str] = field(default_factory=list)
 
-    # Retrieval depth tracking
+    # Tree level that answered: "summary" | "chunks" (structural), "collapsed" (RAPTOR), "" otherwise.
     retrieval_depth: str = ""
 
     # Final output

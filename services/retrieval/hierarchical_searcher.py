@@ -5,7 +5,7 @@ Three-step hierarchical retrieval:
   3. LLM depth decision               -> are summaries enough, or fetch full chunks?
 """
 
-import random
+import re
 
 from langsmith import traceable
 from llama_index.core.schema import NodeWithScore, TextNode
@@ -108,7 +108,8 @@ class HierarchicalSearcher:
         return chunk_nodes, "chunks"
     
     @traceable(name="fetch_distributed_sections", run_type="retriever")
-    async def fetch_distributed_sections(self, doc_id: str, samples_per_zone = 3) -> dict[str, list]:
+    async def fetch_distributed_sections(self, doc_id: str, samples_per_zone: int = 12) -> dict[str, list]:
+        """Sections spread evenly across the start, middle and end of a document."""
         total_pages = await self._get_total_pages(doc_id=doc_id)
 
         third = max(total_pages // 3, 1)
@@ -144,8 +145,14 @@ class HierarchicalSearcher:
 
                 offset = next_offset
 
-            results[zone_name] = random.sample(all_points, min(samples_per_zone, len(all_points)))
-        
+            if len(all_points) <= samples_per_zone:
+                picked = all_points
+            else:
+                step = len(all_points) / samples_per_zone
+                picked = [all_points[min(int(i * step), len(all_points) - 1)]
+                          for i in range(samples_per_zone)]
+            results[zone_name] = picked
+
         return results
     
     async def _get_total_pages(self, doc_id: str) -> int:
@@ -170,19 +177,29 @@ class HierarchicalSearcher:
 
     @traceable(name="decide_depth", run_type="llm")
     async def _decide_depth(self, question: str, summaries: str) -> str:
+        """reject before accept: sufficient is a substring of insufficient"""
         prompt = DEPTH_DECISION_PROMPT.format(question=question, summaries=summaries)
         result = (await self.fast_llm.acomplete(prompt)).text.strip().lower()
-        return "sufficient" if "sufficient" in result else "need_chunks"
+
+        if re.search(r"\b(need_chunks|insufficient|not sufficient)\b", result):
+            return "need_chunks"
+        if re.search(r"\bsufficient\b", result):
+            return "sufficient"
+        return "need_chunks"
 
     @staticmethod
     def _to_node(hit) -> NodeWithScore:
+        """maps hierarchy points to the id/name/offset keys the generator reads"""
         payload = hit.payload or {}
         node = TextNode(
             text=payload.get("summary", ""),
             metadata={
+                "id": payload.get("doc_id", ""),
+                "name": payload.get("doc_name", ""),
                 "section_path": payload.get("section_path", ""),
-                "doc_id": payload.get("doc_id", ""),
-                "doc_name": payload.get("doc_name", ""),
+                "page": payload.get("page_start") or 0,
+                "start_char": payload.get("start_char", -1),
+                "end_char": payload.get("end_char", -1),
                 "title": payload.get("title", ""),
                 "source": "hierarchy_summary",
             },

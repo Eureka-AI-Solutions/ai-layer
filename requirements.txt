@@ -2,24 +2,41 @@ fastapi>=0.109.0
 uvicorn[standard]>=0.27.0
 aio_pika
 docling
+pydantic
+httpx>=0.27.0
+python-dotenv
+
+# LlamaIndex + retrieval
 llama_index_core
-llama-index-embeddings-huggingface
 llama-index-embeddings-openai
 llama_index.vector_stores.qdrant
-llama-index-embeddings-ollama
-sqlalchemy
-llama-index-vector-stores-postgres
-pydantic
-transformers
-accelerate
 llama_index.llms.openai
-llama_index.postprocessor.flag_embedding_reranker
-llama_index.retrievers.bm25
 llama-index-llms-openai-like
-llama_index.llms.openrouter
-langchain_ollama
-langchain_qdrant
-httpx>=0.27.0
-neo4j>=5.0.0
-tavily-python
+llama_index.retrievers.bm25
 qdrant-client
+
+# Re-ranking
+flashrank
+sentence-transformers
+
+# RAPTOR tree construction
+scikit-learn
+numpy
+
+# Tracing
+langsmith
+
+# Knowledge graph (optional; disabled when NEO4J_URI is empty)
+neo4j>=5.0.0
+
+# Web search fallback
+tavily-python
+
+# Eval harness: longcontext runner + suite loading
+openai
+google-genai
+pyyaml
+
+# --- dev / eval ---
+pytest
+pytest-asyncio

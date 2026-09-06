@@ -1,6 +1,5 @@
 """two-level hierarchy: one summary per section and one overview per document"""
 
-import re
 import uuid
 from collections import defaultdict
 

@@ -3,7 +3,8 @@ Web search fallback using Tavily API.
 Used when document retrieval fails or query is out-of-scope.
 """
 
-import httpx
+import asyncio
+
 from llama_index.core.schema import NodeWithScore
 
 import config
@@ -23,13 +24,15 @@ class WebSearcher:
         - title, url, content, score
         """
         # Every return has to be a (nodes, citations) pair; callers unpack it.
-        if not self.client:
+        if not config.TAVILY_API_KEY:
             print("[WebSearch] No TAVILY API configured, skipping web search")
             return [], []
 
-        response = self.client.search(
+        # tavily's client is sync, run it off the event loop
+        response = await asyncio.to_thread(
+            self.client.search,
             query=query,
-            search_depth="advanced"
+            search_depth="advanced",
         )
         results = response.get("results") or []
         if not results:
