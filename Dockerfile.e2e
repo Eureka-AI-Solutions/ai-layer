@@ -1,0 +1,23 @@
+# syntax=docker/dockerfile:1
+# slim image for ci, not for production
+FROM python:3.11-slim
+
+WORKDIR /app
+
+ENV PIP_DEFAULT_TIMEOUT=300 PIP_RETRIES=10
+
+# Toolchain for the one sdist in the slim set (PyStemmer, via llama-index bm25).
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements-e2e.txt .
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install -r requirements-e2e.txt
+
+COPY . .
+
+ENV RERANKER_BACKEND=off \
+    HIERARCHY_MODE=structural
+
+EXPOSE 8000
+CMD ["python", "main.py"]

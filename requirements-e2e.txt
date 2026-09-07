@@ -1,0 +1,25 @@
+# slim deps for ci, no torch or docling
+
+fastapi>=0.109.0
+uvicorn[standard]>=0.27.0
+aio_pika
+httpx>=0.27.0
+pydantic
+pyyaml
+python-dotenv
+
+# LlamaIndex + retrieval (no local models)
+llama_index_core
+llama-index-embeddings-openai
+llama-index-llms-openai-like
+llama_index.vector_stores.qdrant
+llama_index.retrievers.bm25
+qdrant-client
+
+# Small pure-Python clients imported at module load on the agent path
+neo4j>=5.0.0
+tavily-python
+
+# Tracing + eval longcontext runner / suite loading
+langsmith
+openai

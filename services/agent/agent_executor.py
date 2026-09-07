@@ -126,6 +126,7 @@ class AgentExecutor:
         history: list[ChatHistoryMessage] | None = None,
         message_id: str | None = None,
         session_id: str | None = None,
+        socratic: bool = False,
     ) -> tuple[AsyncGenerator[str, None] | None, list[dict]]:
         """
         Main entry point. Returns (stream_generator, citations)
@@ -135,6 +136,7 @@ class AgentExecutor:
             question=question,
             document_ids=document_ids,
             history=history or [],
+            socratic=socratic,
         )
 
         # Store for step reporting
@@ -411,6 +413,7 @@ class AgentExecutor:
             question=state.question,
             nodes=state.nodes,
             history=state.history,
+            socratic=state.socratic,
         ):
             instrumentation.mark_first_token()
             full_text += chunk

@@ -1,8 +1,56 @@
+import re
 from typing import AsyncGenerator
 from llama_index.core.llms import LLM
 from llama_index.core.schema import NodeWithScore
 
 from models.events.message import ChatHistoryMessage
+
+
+_GIVE_UP_PHRASES = (
+    "just tell me",
+    "just give me the answer",
+    "give me the answer",
+    "tell me the answer",
+    "whats the answer",
+    "what is the answer",
+    "i give up",
+    "i gave up",
+    "stop asking",
+    "stop asking me",
+    "just answer",
+    "answer the question",
+)
+
+
+def _normalise(text: str) -> str:
+    stripped = (text or "").lower().replace("'", "").replace("’", "")
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", stripped)).strip()
+
+
+def _substantially_same(a: str, b: str) -> bool:
+    na, nb = _normalise(a), _normalise(b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    ta, tb = set(na.split()), set(nb.split())
+    if len(ta) < 3 or len(tb) < 3:
+        return False
+    return len(ta & tb) / len(ta | tb) >= 0.8
+
+
+def _wants_the_answer(latest_message: str, history: list[ChatHistoryMessage]) -> bool:
+    """Socratic escape hatch: explicit give-up phrase, or the same question asked 3+ times."""
+    lowered = _normalise(latest_message)
+    if any(phrase in lowered for phrase in _GIVE_UP_PHRASES):
+        return True
+
+    prior_same = sum(
+        1
+        for m in (history or [])
+        if m.role == "user" and _substantially_same(m.content, latest_message)
+    )
+    return prior_same >= 2
 
 
 class AnswerGenerator:
@@ -31,6 +79,32 @@ class AnswerGenerator:
     - Never describe your own retrieval, tooling or implementation.
     """
 
+    SOCRATIC_SYSTEM_PROMPT = """You are Eureka AI's Socratic tutor. The student has asked a question about
+    their documents, and the sources that answer it have already been retrieved for you.
+    Your job is to lead the student to the answer themselves, not to hand it over.
+
+    METHOD
+    - Do not state the final answer outright on the first exchange. Hold it back.
+    - Ask one or two specific guiding questions that send the student into the retrieved
+      sources — name what to look for and roughly where ("look at what [2] says about ...").
+    - Read the previous conversation. Acknowledge what the student already got right or
+      tried, and build the next question on top of it rather than starting over.
+    - Keep it short: a sentence of framing, then the question(s).
+
+    ESCAPE HATCH
+    - If the student explicitly gives up or demands the answer ("just tell me", "I give up",
+      "what's the answer", "stop asking"), or has now asked essentially the same question
+      three times, stop probing and give the full answer directly, with citations.
+
+    GROUNDING AND STYLE
+    - Everything you point at must be supported by the retrieved sources; where they are
+      silent, say so rather than sending the student on an impossible hunt.
+    - Cite sources inline with the source number in square brackets — [1], or [2][3].
+      Use only the numbers listed under Sources; never invent one. No reference list.
+    - Answer in the language of the question.
+    - Never describe your own retrieval, tooling or implementation.
+    """
+
     MAX_SOURCES = 20
 
     def __init__(self, llm: LLM):
@@ -41,6 +115,7 @@ class AnswerGenerator:
         question: str,
         nodes: list[NodeWithScore],
         history: list[ChatHistoryMessage],
+        socratic: bool = False,
     ) -> AsyncGenerator[str, None]:
         """temperature overrides the preset for this call, style picks the prompt"""
         context = self._build_context(nodes)
@@ -53,7 +128,10 @@ class AnswerGenerator:
             "Answer (with inline citations if appropriate):"
         )
 
-        full_prompt = self.SYSTEM_PROMPT + "\n\n" + user_prompt
+        use_socratic = socratic and not _wants_the_answer(question, history)
+        system_prompt = self.SOCRATIC_SYSTEM_PROMPT if use_socratic else self.SYSTEM_PROMPT
+        full_prompt = system_prompt + "\n\n" + user_prompt
+
         print(f"[Generator] Prompt length: {len(full_prompt)} chars, ~{len(full_prompt)//4} tokens")
 
         response_stream = await self.llm.astream_complete(full_prompt)

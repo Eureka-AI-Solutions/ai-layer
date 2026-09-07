@@ -19,6 +19,7 @@ class ChatMessageCreatedEvent(BaseEvent):
     # go omits history on a session's first message (omitempty)
     history: List[ChatHistoryMessage] = Field(default_factory=list)
     document_ids: Optional[List[str]] = None
+    socratic_mode: bool = False
 
 
 class ChatMessageDeletedEvent(BaseEvent):

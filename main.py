@@ -24,6 +24,7 @@ setup_tracing()
 from handlers.chat_message_handler import ChatMessageHandler
 from handlers.dispatcher import EventDispatcher
 from handlers.document_handler import DocumentHandler
+from handlers.quiz_handler import QuizHandler
 from consumer import MessageConsumer
 
 
@@ -39,9 +40,16 @@ async def lifespan(app: FastAPI):
         vector_store=document_handler.vector_store,
         knowledge_graph=document_handler.knowledge_graph,
     )
+    quiz_handler = QuizHandler(
+        index=document_handler.index,
+        vector_store=document_handler.vector_store,
+        qdrant_client=document_handler.qdrant_client,
+        embed_model=document_handler.embed_model,
+    )
     dispatcher = EventDispatcher(handlers=[
         document_handler,
-        chat_message_handler
+        chat_message_handler,
+        quiz_handler
     ])
     consumer_task = asyncio.create_task(MessageConsumer(dispatcher).start())
 

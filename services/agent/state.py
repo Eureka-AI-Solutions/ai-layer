@@ -20,6 +20,9 @@ class AgentState:
     # The follow-up resolved against `history`; retrieval searches this.
     standalone_question: str = ""
 
+    # socratic changes only the final generation prompt
+    socratic: bool = False
+
     # Pins the initial strategy (eval harness or per-message focus); conversational turns still short-circuit.
     force_strategy: str = ""
     route: str = ""

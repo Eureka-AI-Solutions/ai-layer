@@ -13,9 +13,8 @@ from services.ingestion.clustering import REDUCER, cluster
 from services.ingestion.hierarchy_builder import _clean_summary
 from services.agent.prompts import RAPTOR_CLUSTER_SUMMARY_PROMPT
 from services.llm_provider import get_llm
+from services.retrieval.raptor_searcher import DOC_RAPTOR_COLLECTION
 from services.utils import strip_think_tag
-
-DOC_RAPTOR_COLLECTION = "doc_raptor"
 
 MAX_LEVELS = 5
 # matches HierarchyBuilder's section budget so costs are comparable

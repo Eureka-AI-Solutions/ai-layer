@@ -12,6 +12,7 @@ from handlers.dispatcher import EventDispatcher
 from config import RABBITMQ_EXCHANGE
 from models.events.document import DocumentCreatedEvent, DocumentDeletedEvent
 from models.events.message import ChatMessageCreatedEvent, ChatMessageDeletedEvent
+from models.events.quiz import QuizRequestedEvent
 from models.routing_keys import RoutingKeys
 
 EVENT_MODEL_MAP = {
@@ -19,6 +20,7 @@ EVENT_MODEL_MAP = {
     RoutingKeys.DOCUMENT_DELETED: DocumentDeletedEvent,
     RoutingKeys.CHAT_MESSAGE_CREATED: ChatMessageCreatedEvent,
     RoutingKeys.CHAT_MESSAGE_DELETED: ChatMessageDeletedEvent,
+    RoutingKeys.QUIZ_REQUESTED: QuizRequestedEvent,
 }
 
 class MessageConsumer:

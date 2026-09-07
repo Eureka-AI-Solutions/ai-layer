@@ -6,6 +6,7 @@ class RoutingKeys(str, Enum):
     CHAT_MESSAGE_DELETED = "chat_message_deleted"
     DOCUMENT_CREATED = "document_created"
     DOCUMENT_DELETED = "document_deleted"
+    QUIZ_REQUESTED = "quiz_requested"
 
     @staticmethod
     def document_event(event: str):

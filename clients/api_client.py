@@ -3,6 +3,27 @@ import config
 from models.document import Document
 
 
+def build_quiz_callback_body(questions=None, error: str | None = None) -> dict:
+    """quiz callback body: camelCase questions on success, {"error": ...} on failure"""
+    if error is not None:
+        return {"error": error}
+    return {
+        "questions": [
+            {
+                "stem": q.stem,
+                "options": list(q.options),
+                "correctIndex": q.correct_index,
+                "explanation": q.explanation,
+                "sourceDocumentId": q.source_document_id,
+                "sourceChunkId": q.source_chunk_id,
+                "sourceStartChar": q.source_start_char,
+                "sourceEndChar": q.source_end_char,
+            }
+            for q in (questions or [])
+        ]
+    }
+
+
 class APIClient:
     """HTTP client for sending responses back to the Go API."""
 
@@ -189,8 +210,29 @@ class APIClient:
                 print(f"Failed to send citations: {e}")
                 return False
             
+    async def post_quiz_questions(
+        self,
+        quiz_id: str,
+        questions=None,
+        error: str | None = None,
+    ) -> bool:
+        """Post generated questions (or a failure reason) back to Go's quiz callback."""
+        body = build_quiz_callback_body(questions=questions, error=error)
+        async with httpx.AsyncClient() as client:
+            try:
+                response = await client.post(
+                    f"{self.base_url}/quizzes/{quiz_id}/questions",
+                    json=body,
+                    headers=self.headers,
+                    timeout=30.0,
+                )
+                return response.status_code in (200, 201)
+            except Exception as e:
+                print(f"Failed to post quiz questions for {quiz_id}: {e}")
+                return False
+
     async def update_chat_title(
-            self, 
+            self,
             session_id: str | None,
             title: str
         ) -> bool:

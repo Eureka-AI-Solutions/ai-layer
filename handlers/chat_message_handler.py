@@ -45,6 +45,7 @@ class ChatMessageHandler(BaseHandler):
                 history=chat_session_history,
                 message_id=message_id,
                 session_id=session_id,
+                socratic=event.socratic_mode,
             )
 
             if stream is None:

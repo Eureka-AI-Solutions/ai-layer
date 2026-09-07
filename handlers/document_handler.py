@@ -5,8 +5,6 @@ import json
 import traceback
 
 import httpx
-from docling.document_converter import DocumentConverter
-from docling_core.types.io import DocumentStream
 from llama_index.core.schema import TextNode
 from llama_index.embeddings.openai import OpenAIEmbedding
 from llama_index.vector_stores.qdrant import QdrantVectorStore
@@ -31,7 +29,7 @@ from llama_index.core import Document as LlamaDocument, Settings
 from models.routing_keys import RoutingKeys
 from services.ingestion.structure_parser import MarkdownStructureParser
 from services.ingestion.hierarchy_builder import HierarchyBuilder, DOC_HIERARCHY_COLLECTION
-from services.ingestion.raptor_builder import RaptorBuilder, DOC_RAPTOR_COLLECTION
+from services.retrieval.raptor_searcher import DOC_RAPTOR_COLLECTION
 
 
 class DocumentHandler(BaseHandler):
@@ -40,7 +38,7 @@ class DocumentHandler(BaseHandler):
     def __init__(self):
         # Strong refs to detached tasks so the event loop can't GC them mid-flight.
         self._background_tasks: set[asyncio.Task] = set()
-        self.document_converter = DocumentConverter()
+        self._document_converter = None
         self.document_splitter = SentenceSplitter(chunk_size=1024, chunk_overlap=100)
         self.markdown_structure_parser = MarkdownStructureParser()
 
@@ -102,7 +100,7 @@ class DocumentHandler(BaseHandler):
         Settings.llm = get_llm("fast")
 
         self.hierarchy_builder = HierarchyBuilder(self.qdrant_client, self.embed_model)
-        self.raptor_builder = RaptorBuilder(self.qdrant_client, self.embed_model)
+        self.raptor_builder = self._init_raptor_builder()
 
         # Graph RAG components
         self.knowledge_graph = self._init_knowledge_graph()
@@ -118,6 +116,21 @@ class DocumentHandler(BaseHandler):
         except Exception as e:
             print(f"[DocumentHandler] Neo4j unavailable, graph features disabled: {e}")
             return None
+
+    def _init_raptor_builder(self):
+        # lazy import, scikit-learn is only needed for raptor
+        if config.HIERARCHY_MODE not in ("raptor", "both"):
+            return None
+        from services.ingestion.raptor_builder import RaptorBuilder
+        return RaptorBuilder(self.qdrant_client, self.embed_model)
+
+    @property
+    def document_converter(self):
+        # docling pulls torch/transformers; only load it for non-plain-text uploads.
+        if self._document_converter is None:
+            from docling.document_converter import DocumentConverter
+            self._document_converter = DocumentConverter()
+        return self._document_converter
 
     async def _on_document_created(self, document: DocumentCreatedEvent):
         doc_id = document.id
@@ -143,6 +156,7 @@ class DocumentHandler(BaseHandler):
                 def _page_at(offset: int) -> int:
                     return 1
             else:
+                from docling_core.types.io import DocumentStream
                 source = DocumentStream(name=document.name, stream=io.BytesIO(resp.content))
                 parsed_document = self.document_converter.convert(source).document
 
@@ -229,10 +243,12 @@ class DocumentHandler(BaseHandler):
             await self.hierarchy_builder.delete_document(document.id)
         except Exception as e:
             print(f"[DocumentHandler] Hierarchy cleanup failed: {e}")
-        try:
-            await self.raptor_builder.delete_document(document.id)
-        except Exception as e:
-            print(f"[DocumentHandler] RAPTOR cleanup failed: {e}")
+        # skipped when HIERARCHY_MODE excludes raptor
+        if self.raptor_builder:
+            try:
+                await self.raptor_builder.delete_document(document.id)
+            except Exception as e:
+                print(f"[DocumentHandler] RAPTOR cleanup failed: {e}")
 
         # Clean up graph
         if self.knowledge_graph:
