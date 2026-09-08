@@ -158,4 +158,4 @@ def setup_tracing() -> None:
             return
 
     dispatcher.add_event_handler(LangSmithEventHandler())
-    print("[LangSmith] LlamaIndex event handler registered — LLM calls will appear as child runs")
+    print("[LangSmith] LlamaIndex event handler registered; LLM calls will appear as child runs")

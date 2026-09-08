@@ -27,7 +27,7 @@ def _mean(xs):
 
 def _fmt(v, pct=True):
     if v is None:
-        return "—"
+        return "-"
     return f"{v:.0%}" if pct else f"{v:.3f}"
 
 
@@ -159,10 +159,10 @@ def render(results: list[SystemResult], allow_unequal: bool, min_questions: int)
     judges = {r.judge_model for r in results}
     hashes = {r.prompt_hash for r in results}
     if len(judges) > 1:
-        problems.append(f"different judge models across runs: {', '.join(sorted(judges))} — "
+        problems.append(f"different judge models across runs: {', '.join(sorted(judges))}: "
                         f"scores from different judges are not comparable")
     if len(hashes) > 1:
-        problems.append(f"different rubric prompt hashes: {', '.join(sorted(hashes))} — "
+        problems.append(f"different rubric prompt hashes: {', '.join(sorted(hashes))}: "
                         f"the rubric changed between runs")
 
     usable = []
@@ -175,7 +175,7 @@ def render(results: list[SystemResult], allow_unequal: bool, min_questions: int)
             if share > 0.1:
                 why.append(f"{len(r.errored)}/{len(r.records)} answers failed to be collected")
         if why:
-            problems.append(f"{r.label}: EXCLUDED — {'; '.join(why)}")
+            problems.append(f"{r.label}: EXCLUDED ({'; '.join(why)})")
         else:
             usable.append(r)
 
@@ -190,7 +190,7 @@ def render(results: list[SystemResult], allow_unequal: bool, min_questions: int)
     for r in usable:
         if r.legacy:
             problems.append(f"{r.label}: produced before judge outages were separated from "
-                            f"verdicts — a 0 in this run may be a failed judge call")
+                            f"verdicts; a 0 in this run may be a failed judge call")
         elif r.missing_data():
             problems.append(f"{r.label}: {r.missing_data()} judge call(s) failed; those "
                             f"metrics are excluded, not zeroed")
@@ -203,8 +203,8 @@ def render(results: list[SystemResult], allow_unequal: bool, min_questions: int)
         lines += ["", "nothing usable to compare"]
         return lines
 
-    # ── headline ────────────────────────────────────────────────────────────
-    lines += ["", "HEADLINE  (answerable strata A–D, F, G; stratum E scored separately)",
+    # headline
+    lines += ["", "HEADLINE  (answerable strata A-D, F, G; stratum E scored separately)",
               "─" * 78,
               f"  {'system':<{w}} {'n':>4} {'answered':>9} {'key-facts':>20} "
               f"{'correctness':>13} {'contra':>7}"]
@@ -212,7 +212,7 @@ def render(results: list[SystemResult], allow_unequal: bool, min_questions: int)
         kfr = r.key_fact_recall()
         kfr_vals = [x for v in kfr.values() for x in v]
         ci = cluster_bootstrap_ci(kfr)
-        ci_s = f" [{ci[0]:.0%}–{ci[1]:.0%}]" if ci else ""
+        ci_s = f" [{ci[0]:.0%}-{ci[1]:.0%}]" if ci else ""
         fa = _mean([x for v in r.false_abstention().values() for x in v])
         corr = _mean([x for v in r.correctness().values() for x in v])
         con = _mean([x for v in r.contradiction().values() for x in v])
@@ -233,8 +233,8 @@ def render(results: list[SystemResult], allow_unequal: bool, min_questions: int)
         "  contra       share of claims the evidence actively refutes. Hallucination.",
     ]
 
-    # ── abstention ──────────────────────────────────────────────────────────
-    lines += ["", "ABSTENTION  (stratum E — the corpus genuinely does not answer these)",
+    # abstention
+    lines += ["", "ABSTENTION  (stratum E: the corpus genuinely does not answer these)",
               "─" * 78,
               f"  {'system':<{w}} {'declines correctly':>19} {'falsely declines':>18}"]
     for r in usable:
@@ -259,7 +259,7 @@ def render(results: list[SystemResult], allow_unequal: bool, min_questions: int)
     for r in usable:
         c = r.cost()
         chars, claims = r.verbosity()
-        cost_s = "—" if c is None else ("$0 (unpriced!)" if c == 0 else f"${c:.5f}")
+        cost_s = "-" if c is None else ("$0 (unpriced!)" if c == 0 else f"${c:.5f}")
         lines.append(f"  {r.label:<{w}} {cost_s:>10} {r.latency_p50() or 0:>8} "
                      f"{int(chars or 0):>7} {claims or 0:>7.1f}")
     lines += ["",
@@ -291,7 +291,7 @@ def main() -> int:
         path = Path(args.markdown)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("```\n" + text + "\n```\n")
-        print(f"\nwritten → {path}")
+        print(f"\nwritten -> {path}")
     return 0
 
 

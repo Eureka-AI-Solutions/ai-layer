@@ -79,7 +79,7 @@ class Reranker:
                 else:
                     print(f"[Reranker] unknown backend {self.backend!r}; passing through")
                     return
-                print(f"[Reranker] {self.backend} · {self.model} ready")
+                print(f"[Reranker] {self.backend} | {self.model} ready")
             except Exception as e:
                 print(f"[Reranker] unavailable ({type(e).__name__}: {e}); passing through")
                 self._impl = None

@@ -60,7 +60,7 @@ class _MinuteLimiter:
                 self._calls.append(now)
                 return
             wait = 60.0 - (now - self._calls[0]) + 0.25
-            print(f"  [rate] {self.rpm}/min reached — waiting {wait:.0f}s")
+            print(f"  [rate] {self.rpm}/min reached, waiting {wait:.0f}s")
             await asyncio.sleep(wait)
 
 # usd per million tokens (input, output), override with LC_PRICING
@@ -130,7 +130,7 @@ class LongContextRunner:
         if not self.priced:
             print(
                 f"[longcontext] ⚠ no price for {self.model!r}. Token counts stay exact, "
-                f"but cost will be reported as UNKNOWN rather than $0 — a run without a "
+                f"but cost will be reported as UNKNOWN rather than $0; a run without a "
                 f"price cannot appear in a cost comparison. Fix with:\n"
                 f"    export LC_PRICING='{{\"{self.model}\": [<$/M in>, <$/M out>]}}'"
             )
@@ -144,9 +144,9 @@ class LongContextRunner:
         self._limiter = _MinuteLimiter(rpm)
         self._max_retries = max_retries
         print(
-            f"[longcontext] {system} · {self.model} · corpus "
+            f"[longcontext] {system} | {self.model} | corpus "
             f"{len(self.corpus):,} chars across {self.corpus_files} files"
-            + (f" · pacing {rpm} req/min" if rpm else " · unpaced")
+            + (f" | pacing {rpm} req/min" if rpm else " | unpaced")
         )
 
     # backends
@@ -221,7 +221,7 @@ class LongContextRunner:
                 delay = _retry_after(e) or min(60.0, 2.0 ** attempt * 5.0)
                 attempt += 1
                 print(
-                    f"  [rate] {type(e).__name__} — waiting {delay:.0f}s, "
+                    f"  [rate] {type(e).__name__}, waiting {delay:.0f}s, "
                     f"retry {attempt}/{self._max_retries}"
                 )
                 await asyncio.sleep(delay + 0.5)

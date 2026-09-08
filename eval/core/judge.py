@@ -89,7 +89,7 @@ class Judge:
                     break
                 self.retried += 1
                 delay = self.backoff ** attempt
-                print(f"  [judge] {rubric}: {type(e).__name__} — retry "
+                print(f"  [judge] {rubric}: {type(e).__name__}, retry "
                       f"{attempt + 1}/{self.retries - 1} in {delay:.0f}s")
                 await asyncio.sleep(delay)
 

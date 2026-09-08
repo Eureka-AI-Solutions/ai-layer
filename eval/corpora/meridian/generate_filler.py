@@ -175,7 +175,7 @@ def build(target_tokens: int, out_dir: Path, seed: int = 20260824) -> None:
     if core_chars >= target_chars:
         print(
             f"core corpus is already {core_chars // CHARS_PER_TOKEN:,} tokens, "
-            f"at or above the {target_tokens:,} target — no filler written"
+            f"at or above the {target_tokens:,} target; no filler written"
         )
         return
 

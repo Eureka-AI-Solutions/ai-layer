@@ -206,13 +206,13 @@ async def run(args) -> int:
     records: list[dict] = []
     partial_path = out_dir / "records.partial.jsonl"
 
-    print(f"suite   {suite.name} — {suite.title} ({suite.language})")
+    print(f"suite   {suite.name}: {suite.title} ({suite.language})")
     print(f"runner  {runner.name}")
-    print(f"judge   {contract.model} · rubrics v{contract.rubric_version} · prompts {contract.prompt_hash}")
+    print(f"judge   {contract.model} | rubrics v{contract.rubric_version} | prompts {contract.prompt_hash}")
 
     try:
         doc_id = await runner.resolve_document(suite.document_name)
-        print(f"document {suite.document_name} → {doc_id}")
+        print(f"document {suite.document_name} -> {doc_id}")
 
         # gold evidence comes from the corpus on disk when given, else the index
         labels: dict[int, str] | None = None
@@ -235,7 +235,7 @@ async def run(args) -> int:
                 outcome = await runner.ask(case.question, doc_id)
                 excerpts = evidence.gather(text, spans, case.evidence_terms, labels=labels)
                 if not excerpts:
-                    print(f"  ⚠ no gold evidence matched for {case.id} — "
+                    print(f"  ⚠ no gold evidence matched for {case.id}: "
                           f"check `evidence_terms` in the suite")
                 gold = "\n\n---\n\n".join(e.render() for e in excerpts)
                 judge.sample = attempt
@@ -248,7 +248,7 @@ async def run(args) -> int:
                     fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
                 print()
     except KeyboardInterrupt:
-        print(f"\n\ninterrupted — {len(records)} answer(s) kept in {partial_path}")
+        print(f"\n\ninterrupted: {len(records)} answer(s) kept in {partial_path}")
     finally:
         await runner.aclose()
         cache.flush()
@@ -270,15 +270,15 @@ async def run(args) -> int:
         tin, tout = judge.prompt_chars / 4, judge.reply_chars / 4
         cost = f"${(tin * rate[0] + tout * rate[1]) / 1e6:.4f}" if rate else "unpriced"
         print(f"\njudge spend  ~{tin/1000:.0f}k in / {tout/1000:.0f}k out tokens "
-              f"· {judge.calls} calls · {cost}  ({contract.model})")
+              f"| {judge.calls} calls | {cost}  ({contract.model})")
         summary["judge_cost"] = {
             "input_tokens_est": int(tin), "output_tokens_est": int(tout),
             "calls": judge.calls, "model": contract.model,
         }
 
     path = report.write(out_dir, summary, records)
-    print(f"\nreport → {path}")
-    print(f"markdown → {path.with_name('report.md')}")
+    print(f"\nreport -> {path}")
+    print(f"markdown -> {path.with_name('report.md')}")
 
     # too many judge failures fails the run
     scored = sum(1 for r in records if "scores" in r)
@@ -287,7 +287,7 @@ async def run(args) -> int:
     if scored and rate > args.max_judge_failures:
         print(f"\nFAIL: {affected} of {scored} answers had a judge call fail "
               f"({rate:.0%}), exceeding --max-judge-failures "
-              f"{args.max_judge_failures:.0%}. Re-run to fill the holes — the cache "
+              f"{args.max_judge_failures:.0%}. Re-run to fill the holes: the cache "
               f"keeps every verdict that did succeed, so only the failures are re-asked.")
         return 1
 

@@ -20,6 +20,8 @@ class ChatMessageCreatedEvent(BaseEvent):
     history: List[ChatHistoryMessage] = Field(default_factory=list)
     document_ids: Optional[List[str]] = None
     socratic_mode: bool = False
+    retrieval_focus: str = "auto"
+    answer_style: str = "standard"
 
 
 class ChatMessageDeletedEvent(BaseEvent):

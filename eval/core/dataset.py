@@ -56,7 +56,7 @@ def _strings(raw, path: Path, case_id: str, field: str) -> list[str]:
         raise SystemExit(
             f"{path}: case {case_id!r}, {field} contains non-string value(s): {bad}.\n"
             f"A number written with a thousands separator inside a flow sequence is "
-            f"split on the comma — write it as \"19,400\" in quotes, or use a block list."
+            f"split on the comma; write it as \"19,400\" in quotes, or use a block list."
         )
     return items
 

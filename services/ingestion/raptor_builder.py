@@ -100,7 +100,7 @@ class RaptorBuilder:
             "doc_id": doc_id,
             "doc_name": doc_name,
             "section_path": "",
-            "title": f"{doc_name} — cluster summary (level {level})",
+            "title": f"{doc_name} - cluster summary (level {level})",
             "summary": summary,
             "child_chunk_ids": child_ids,
             "member_count": len(member_spans),

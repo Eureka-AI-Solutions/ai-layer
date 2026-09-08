@@ -232,7 +232,7 @@ class HierarchyBuilder:
         # Trim to ~4000 words to stay within context
         words = content.split()
         if len(words) > 4000:
-            content = " ".join(words[:4000]) + "…"
+            content = " ".join(words[:4000]) + "..."
         prompt = SECTION_SUMMARY_PROMPT.format(section_title=title, content=content)
         response = await self.fast_llm.acomplete(prompt)
         return response.text.strip()

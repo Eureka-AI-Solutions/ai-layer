@@ -10,6 +10,7 @@ from services.graph.knowledge_graph import KnowledgeGraph
 from models.events.message import ChatMessageCreatedEvent, ChatMessageDeletedEvent
 from models.routing_keys import RoutingKeys
 from services.agent.agent_executor import AgentExecutor
+from services.agent.answer_controls import resolve_answer_style
 
 
 class ChatMessageHandler(BaseHandler):
@@ -46,6 +47,8 @@ class ChatMessageHandler(BaseHandler):
                 message_id=message_id,
                 session_id=session_id,
                 socratic=event.socratic_mode,
+                retrieval_focus=event.retrieval_focus,
+                answer_style=resolve_answer_style(event.answer_style, event.socratic_mode),
             )
 
             if stream is None:

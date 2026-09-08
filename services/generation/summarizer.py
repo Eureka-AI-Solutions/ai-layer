@@ -85,7 +85,7 @@ class Summarizer:
                 all_nodes[min(int(i * step), len(all_nodes) - 1)]
                 for i in range(MAX_SAMPLE_CHUNKS)
             ]
-        print(f"[Summarizer] No hierarchy — sampling {len(all_nodes)} chunks across the document")
+        print(f"[Summarizer] No hierarchy; sampling {len(all_nodes)} chunks across the document")
         return [NodeWithScore(node=n, score=1.0) for n in all_nodes]
 
     @traceable(name="summarize_from_hierarchy", run_type="chain")

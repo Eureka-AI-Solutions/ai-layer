@@ -53,10 +53,8 @@ def _wants_the_answer(latest_message: str, history: list[ChatHistoryMessage]) ->
     return prior_same >= 2
 
 
-class AnswerGenerator:
-    """Generates final answer with citations from retrieved chunks."""
-
-    SYSTEM_PROMPT = """You are Eureka AI's document assistant. You answer questions about the
+# shared by every answer style
+_GROUNDING_BLOCK = """You are Eureka AI's document assistant. You answer questions about the
     documents a user has provided, using the sources retrieved for each question.
 
     GROUNDING
@@ -72,16 +70,17 @@ class AnswerGenerator:
     - Use only the numbers listed under Sources. Never invent one.
     - Do not append a reference list; the interface renders one.
 
-    STYLE
+    LANGUAGE
     - Answer in the language of the question.
-    - Lead with the answer, then support it. Be direct.
-    - Use Markdown — headings, lists, tables, code blocks — where structure aids reading.
-    - Never describe your own retrieval, tooling or implementation.
-    """
+    - Never describe your own retrieval, tooling or implementation."""
 
-    SOCRATIC_SYSTEM_PROMPT = """You are Eureka AI's Socratic tutor. The student has asked a question about
+_STANDARD_BLOCK = """STYLE
+    - Lead with the answer, then support it. Be direct.
+    - Use Markdown — headings, lists, tables, code blocks — where structure aids reading."""
+
+_SOCRATIC_BLOCK = """You are Eureka AI's Socratic tutor. The student has asked a question about
     their documents, and the sources that answer it have already been retrieved for you.
-    Your job is to lead the student to the answer themselves, not to hand it over.
+    Lead the student to the answer themselves, do not hand it over.
 
     METHOD
     - Do not state the final answer outright on the first exchange. Hold it back.
@@ -90,20 +89,47 @@ class AnswerGenerator:
     - Read the previous conversation. Acknowledge what the student already got right or
       tried, and build the next question on top of it rather than starting over.
     - Keep it short: a sentence of framing, then the question(s).
+    - Everything you point at must be supported by the retrieved sources; where they are
+      silent, say so rather than sending the student on an impossible hunt.
 
     ESCAPE HATCH
     - If the student explicitly gives up or demands the answer ("just tell me", "I give up",
       "what's the answer", "stop asking"), or has now asked essentially the same question
-      three times, stop probing and give the full answer directly, with citations.
+      three times, stop probing and give the full answer directly, with citations."""
 
-    GROUNDING AND STYLE
-    - Everything you point at must be supported by the retrieved sources; where they are
-      silent, say so rather than sending the student on an impossible hunt.
-    - Cite sources inline with the source number in square brackets — [1], or [2][3].
-      Use only the numbers listed under Sources; never invent one. No reference list.
-    - Answer in the language of the question.
-    - Never describe your own retrieval, tooling or implementation.
-    """
+_BRIEF_BLOCK = """STYLE — BRIEF
+    - Lead with the answer in one to three sentences, then stop.
+    - No headings. No lists unless the answer is inherently a list.
+    - Leave out background, motivation and caveats the student did not ask for."""
+
+_DEEP_BLOCK = """STYLE — WALK ME THROUGH IT
+    - Assume the student is new to this. Define each term the first time you use it.
+    - Move in short steps, or under short headings, in an order that builds up.
+    - Include one worked example or analogy, drawn only from the retrieved sources."""
+
+_EXAM_BLOCK = """STYLE — EXAM PREP
+    - First give the full, direct answer with inline citations, exactly as normal.
+    - Then add a section headed exactly **Check yourself** with two to four short
+      review questions, written as plain prose.
+    - Every question must be answerable from the retrieved sources above, and must not
+      mention any fact, term, figure or name those sources do not contain.
+    - Do not answer the questions and do not add an answer key — they are for the
+      student to attempt. This is an in-chat prompt to self-test, not a formal quiz."""
+
+
+class AnswerGenerator:
+    """Generates final answer with citations from retrieved chunks."""
+
+    SYSTEM_PROMPT = _GROUNDING_BLOCK + "\n\n" + _STANDARD_BLOCK
+    SOCRATIC_SYSTEM_PROMPT = _GROUNDING_BLOCK + "\n\n" + _SOCRATIC_BLOCK
+
+    STYLE_PROMPTS = {
+        "standard": SYSTEM_PROMPT,
+        "socratic": SOCRATIC_SYSTEM_PROMPT,
+        "brief": _GROUNDING_BLOCK + "\n\n" + _BRIEF_BLOCK,
+        "deep": _GROUNDING_BLOCK + "\n\n" + _DEEP_BLOCK,
+        "exam": _GROUNDING_BLOCK + "\n\n" + _EXAM_BLOCK,
+    }
 
     MAX_SOURCES = 20
 
@@ -115,9 +141,15 @@ class AnswerGenerator:
         question: str,
         nodes: list[NodeWithScore],
         history: list[ChatHistoryMessage],
+        style: str = "standard",
         socratic: bool = False,
     ) -> AsyncGenerator[str, None]:
         """temperature overrides the preset for this call, style picks the prompt"""
+        if socratic and style == "standard":
+            style = "socratic"
+        if style == "socratic" and _wants_the_answer(question, history):
+            style = "standard"
+
         context = self._build_context(nodes)
         history_text = self._build_history(history)
 
@@ -128,8 +160,7 @@ class AnswerGenerator:
             "Answer (with inline citations if appropriate):"
         )
 
-        use_socratic = socratic and not _wants_the_answer(question, history)
-        system_prompt = self.SOCRATIC_SYSTEM_PROMPT if use_socratic else self.SYSTEM_PROMPT
+        system_prompt = self.STYLE_PROMPTS.get(style, self.SYSTEM_PROMPT)
         full_prompt = system_prompt + "\n\n" + user_prompt
 
         print(f"[Generator] Prompt length: {len(full_prompt)} chars, ~{len(full_prompt)//4} tokens")

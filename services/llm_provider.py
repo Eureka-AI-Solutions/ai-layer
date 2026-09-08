@@ -89,7 +89,7 @@ _PROVIDERS = {
         "api_key": config.OPEN_ROUTER_API_KEY,
         "models": {
             "reasoning": "stepfun/step-3.5-flash:free",
-            "judge": "stepfun/step-3.5-flash:free",  # same model, cheaper eval settings - see _REASONING_EFFORT
+            "judge": "stepfun/step-3.5-flash:free",  # same model, cheaper eval settings; see _REASONING_EFFORT
             "fast": "meta-llama/llama-3.1-8b-instruct",
             "generation": "qwen/qwen3.6-plus:free",
         },

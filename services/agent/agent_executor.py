@@ -10,6 +10,7 @@ from llama_index.vector_stores.qdrant import QdrantVectorStore
 from clients.api_client import APIClient
 from models.events.message import ChatHistoryMessage
 from services.agent.state import AgentState
+from services.agent.answer_controls import resolve_focus_strategy
 from services.agent.tools import AgentTools
 from services.agent.prompts import (
     ABSTAIN_PROMPT,
@@ -127,17 +128,27 @@ class AgentExecutor:
         message_id: str | None = None,
         session_id: str | None = None,
         socratic: bool = False,
+        retrieval_focus: str = "auto",
+        answer_style: str = "standard",
     ) -> tuple[AsyncGenerator[str, None] | None, list[dict]]:
         """
         Main entry point. Returns (stream_generator, citations)
         """
+        if answer_style == "standard" and socratic:
+            answer_style = "socratic"
 
         state = AgentState(
             question=question,
             document_ids=document_ids,
             history=history or [],
             socratic=socratic,
+            answer_style=answer_style,
         )
+
+        pinned = resolve_focus_strategy(retrieval_focus)
+        if pinned:
+            state.force_strategy = pinned
+            state.strategy_pinned_by = "user"
 
         # Store for step reporting
         self._msg_id = message_id
@@ -164,7 +175,7 @@ class AgentExecutor:
         if state.strategy != "direct_answer":
             if not state.nodes:
                 if state.rejected_by_crag:
-                    print("[Agent] Sources rejected as irrelevant — abstaining")
+                    print("[Agent] Sources rejected as irrelevant, abstaining")
                     await self._emit_step("No relevant passages found")
                     return self._stream_abstention(state), []
 
@@ -288,20 +299,25 @@ class AgentExecutor:
     @traceable(name="route", run_type="llm")
     async def _route(self, state: AgentState) -> dict:
         """classify the query and pick the first strategy, a pin overrides it"""
-        if state.force_strategy:
-            state.route = "forced"
-            state.strategy = state.force_strategy
-            print(f"[Agent] Strategy forced: {state.strategy}")
-            return {"route": state.route, "strategy": state.strategy}
-
         prompt = ROUTE_PROMPT.format(question=state.question)
         result = (await self.fast_llm.acomplete(prompt)).text.strip().lower()
         route = result if result in VALID_ROUTES else "conceptual"
 
+        if state.force_strategy:
+            if route == "conversational":
+                state.route = "conversational"
+                state.strategy = "direct_answer"
+            else:
+                state.route = "forced"
+                state.strategy = state.force_strategy
+            print(f"[Agent] Route: {state.route}, strategy: {state.strategy} "
+                  f"(pinned by {state.strategy_pinned_by or 'unknown'})")
+            return {"route": state.route, "strategy": state.strategy}
+
         # With documents attached, search them first; the no-nodes fallback still reaches the web.
 
         if route == "web" and state.document_ids:
-            print("[Agent] Documents attached — overriding 'web' route to 'multi_hop'")
+            print("[Agent] Documents attached, overriding 'web' route to 'multi_hop'")
             route = "multi_hop"
 
         state.route = route
@@ -413,6 +429,7 @@ class AgentExecutor:
             question=state.question,
             nodes=state.nodes,
             history=state.history,
+            style=state.answer_style or "standard",
             socratic=state.socratic,
         ):
             instrumentation.mark_first_token()

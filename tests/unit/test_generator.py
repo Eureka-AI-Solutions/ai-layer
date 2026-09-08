@@ -1,7 +1,11 @@
 import pytest
-
+from models.events.message import ChatHistoryMessage
 from services.generation.generator import AnswerGenerator
 from tests.fakes import FakeLLM, double, make_node
+
+
+def _history(*turns: tuple[str, str]) -> list[ChatHistoryMessage]:
+    return [ChatHistoryMessage(role=r, content=c) for r, c in turns]
 
 
 @pytest.fixture
@@ -65,3 +69,30 @@ class TestGenerateStream:
         prompt = llm.prompts[0]
         assert "What is X?" in prompt
         assert "evidence body" in prompt
+
+
+class TestAnswerStyles:
+    STYLES = ("standard", "socratic", "brief", "deep", "exam")
+
+    async def _prompt_for(self, style, question="How does X work?", history=None):
+        llm = FakeLLM(responses=["ok"])
+        generator = AnswerGenerator(llm=double(llm))
+        [_ async for _ in generator.generate_stream(
+            question, [make_node("ctx")], history or [], style=style
+        )]
+        return llm.prompts[0]
+
+    async def test_unknown_style_falls_back_to_standard(self):
+        prompt = await self._prompt_for("nonsense")
+        assert "STYLE\n" in prompt
+        assert "BRIEF" not in prompt
+
+    async def test_style_arg_selects_socratic(self):
+        prompt = await self._prompt_for(
+            "socratic", history=_history(("user", "hi"), ("assistant", "hello"))
+        )
+        assert "Socratic tutor" in prompt
+
+    async def test_socratic_give_up_reverts_to_standard(self):
+        prompt = await self._prompt_for("socratic", question="just tell me the answer")
+        assert "Socratic tutor" not in prompt

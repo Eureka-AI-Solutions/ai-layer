@@ -23,8 +23,12 @@ class AgentState:
     # socratic changes only the final generation prompt
     socratic: bool = False
 
+    # standard | socratic | brief | deep | exam
+    answer_style: str = "standard"
+
     # Pins the initial strategy (eval harness or per-message focus); conversational turns still short-circuit.
     force_strategy: str = ""
+    strategy_pinned_by: str = ""  # "" | "eval" | "user"
     route: str = ""
     strategy: str = ""  # current retrieval strategy being tried
 

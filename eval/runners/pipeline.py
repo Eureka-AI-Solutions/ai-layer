@@ -82,7 +82,8 @@ class PipelineRunner:
         self.agent._sess_id = None
 
         state = AgentState(question=question, document_ids=[doc_id], history=[],
-                           force_strategy=self.force_strategy)
+                           force_strategy=self.force_strategy,
+                           strategy_pinned_by="eval" if self.force_strategy else "")
         started = time.perf_counter()
         try:
             with instrumentation.measure_query() as meter:

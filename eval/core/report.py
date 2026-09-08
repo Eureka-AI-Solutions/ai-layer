@@ -35,9 +35,9 @@ def print_case(rec: dict) -> None:
         return
     # a judge outage means missing numbers, not bad ones, so say it on the same line
     for err in rec.get("judge_errors", []):
-        print(f"  {RED}⚠ judge call failed{RESET} {DIM}(datum missing, not zero){RESET} — {err[:90]}")
+        print(f"  {RED}⚠ judge call failed{RESET} {DIM}(datum missing, not zero){RESET}: {err[:90]}")
     if rec.get("abstained"):
-        print(f"  {YELLOW}abstained{RESET} {DIM}— answered without asserting any checkable fact{RESET}")
+        print(f"  {YELLOW}abstained{RESET} {DIM}(answered without asserting any checkable fact){RESET}")
 
     scores = rec["scores"]
     print(
@@ -54,7 +54,7 @@ def print_case(rec: dict) -> None:
     for bad in rec["forbidden_violations"]:
         print(f"  {RED}✗ forbidden claim asserted:{RESET} {bad}")
     for miss in rec["missed_facts"]:
-        print(f"  {YELLOW}– missed:{RESET} {miss}")
+        print(f"  {YELLOW}- missed:{RESET} {miss}")
 
 
 def summarise(records: list[dict], meta: dict) -> dict:
@@ -187,8 +187,8 @@ def summarise(records: list[dict], meta: dict) -> dict:
 
 def print_summary(summary: dict) -> None:
     print("\n" + "═" * 72)
-    print(f"  {BOLD}{summary['suite']}{RESET}  ·  runner={summary['runner']}  ·  {summary['cases']} cases")
-    print(f"  {DIM}judge {summary['judge_model']} · rubrics v{summary['rubric_version']} · prompts {summary['prompt_hash']}{RESET}")
+    print(f"  {BOLD}{summary['suite']}{RESET}  |  runner={summary['runner']}  |  {summary['cases']} cases")
+    print(f"  {DIM}judge {summary['judge_model']} | rubrics v{summary['rubric_version']} | prompts {summary['prompt_hash']}{RESET}")
     print("─" * 72)
     avg = summary["averages"]
     rows = [
@@ -206,7 +206,7 @@ def print_summary(summary: dict) -> None:
     }
     for label, key, value in rows:
         threshold = metrics.THRESHOLDS.get(key)
-        mark = "" if threshold is None else (f"  {DIM}(≥{threshold:.0%}){RESET}")
+        mark = "" if threshold is None else (f"  {DIM}(>={threshold:.0%}){RESET}")
         n = n_by.get(n_keys.get(key, key))
         shown_n = f"  {DIM}n={n}{RESET}" if n is not None else ""
         print(f"  {label:<20} {_colour(key, value):>16}{mark}{shown_n}")
@@ -233,7 +233,7 @@ def print_summary(summary: dict) -> None:
         print(f"  {'contradiction rate':<20} {RED if avg['contradiction_rate'] > 0.05 else GREEN}"
               f"{avg['contradiction_rate']:.0%}{RESET}")
     if any(v is None for v in avg.values()):
-        print(f"  {DIM}n/a = metric does not apply — no retrieval step to measure,"
+        print(f"  {DIM}n/a = metric does not apply: no retrieval step to measure,"
               f" or every answer abstained{RESET}")
     print("─" * 72)
     print(f"  contradicted claims  {summary['contradicted_claims']}")
@@ -242,7 +242,7 @@ def print_summary(summary: dict) -> None:
     print(f"  forbidden violations {summary['forbidden_violations']}")
     if summary.get("judge_errors"):
         print(f"  {RED}judge call failures {summary['judge_errors']}{RESET}  "
-              f"{DIM}across {summary['records_with_judge_errors']} answer(s) — "
+              f"{DIM}across {summary['records_with_judge_errors']} answer(s): "
               f"those metrics are MISSING, not zero{RESET}")
     print(f"  latency p50 / p95    {summary['latency_p50_ms']} / {summary['latency_p95_ms']} ms")
 
@@ -251,13 +251,13 @@ def print_summary(summary: dict) -> None:
         from services.instrumentation import PRICING_SOURCE
         print("─" * 72)
         if econ.get("cost_usd_mean") is None:
-            print(f"  cost / query         {DIM}unknown — no price for this model; "
+            print(f"  cost / query         {DIM}unknown: no price for this model; "
                   f"set LC_PRICING{RESET}")
         else:
-            print(f"  cost / query         ${econ['cost_usd_mean']:.5f} mean  ·  "
-                  f"${econ['cost_usd_p95']:.5f} p95  ·  ${econ['cost_usd_total']:.4f} total")
-        print(f"  tokens / query       {econ['input_tokens_mean']:,} in  ·  "
-              f"{econ['output_tokens_mean']:,} out  ·  {econ['llm_calls_mean']} LLM calls")
+            print(f"  cost / query         ${econ['cost_usd_mean']:.5f} mean  |  "
+                  f"${econ['cost_usd_p95']:.5f} p95  |  ${econ['cost_usd_total']:.4f} total")
+        print(f"  tokens / query       {econ['input_tokens_mean']:,} in  |  "
+              f"{econ['output_tokens_mean']:,} out  |  {econ['llm_calls_mean']} LLM calls")
         print(f"  context / query      {econ['context_chars_mean']:,} chars into the generator")
         print(f"  time to first token  {econ['ttft_ms_p50']} / {econ['ttft_ms_p95']} ms  (p50 / p95)")
         stages = econ.get("stage_ms_mean") or {}
@@ -285,7 +285,7 @@ def write(out_dir: Path, summary: dict, records: list[dict]) -> Path:
     json_path.write_text(json.dumps(report, ensure_ascii=False, indent=2))
 
     lines = [
-        f"# Evaluation — {summary['suite']}", "",
+        f"# Evaluation: {summary['suite']}", "",
         f"- runner: `{summary['runner']}`",
         f"- judge: `{summary['judge_model']}` (rubrics v{summary['rubric_version']}, prompts `{summary['prompt_hash']}`)",
         f"- generated: {summary['generated_at']}", "",
@@ -302,10 +302,10 @@ def write(out_dir: Path, summary: dict, records: list[dict]) -> Path:
         threshold = metrics.THRESHOLDS.get(key)
         shown = "n/a" if value is None else f"{value:.1%}"
         lines.append(f"| {label} | {shown} | {threshold:.0%} |" if threshold else
-                     f"| {label} | {shown} | — |")
+                     f"| {label} | {shown} | - |")
     cr = avg["contradiction_rate"]
     lines += [
-        f"| Contradiction rate | {'n/a' if cr is None else f'{cr:.1%}'} | ≤5% |", "",
+        f"| Contradiction rate | {'n/a' if cr is None else f'{cr:.1%}'} | <=5% |", "",
         f"Latency p50 / p95: **{summary['latency_p50_ms']} / {summary['latency_p95_ms']} ms**", "",
     ]
 
@@ -354,7 +354,7 @@ def write(out_dir: Path, summary: dict, records: list[dict]) -> Path:
 
     lines += ["## Per-case", ""]
     for r in records:
-        lines.append(f"### `{r['id']}` — {r['question']}")
+        lines.append(f"### `{r['id']}`: {r['question']}")
         lines.append("")
         if r.get("error"):
             lines += [f"> **FAILED:** {r['error']}", ""]
@@ -367,12 +367,12 @@ def write(out_dir: Path, summary: dict, records: list[dict]) -> Path:
         faith = "n/a" if s["faithfulness"] is None else f"{s['faithfulness']:.0%}"
         kfr = "judge failed" if s["key_fact_recall"] is None else f"{s['key_fact_recall']:.0%}"
         lines += [
-            f"route `{r['route']}` · correctness {corr} · faithfulness {faith} · "
-            f"key-facts {kfr} · {r['latency_ms']} ms",
+            f"route `{r['route']}` | correctness {corr} | faithfulness {faith} | "
+            f"key-facts {kfr} | {r['latency_ms']} ms",
             "",
         ]
         for err in r.get("judge_errors", []):
-            lines += [f"> ⚠ **judge call failed** — the affected metrics above are missing, "
+            lines += [f"> ⚠ **judge call failed**: the affected metrics above are missing, "
                       f"not zero: `{err[:160]}`", ""]
 
         # expected facts, ticked or crossed

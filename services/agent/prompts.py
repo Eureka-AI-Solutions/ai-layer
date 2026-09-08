@@ -8,6 +8,7 @@ STRATEGY_LABELS = {
     "graph_search": "Searching knowledge graph",
     "hybrid_graph_search": "Searching documents and knowledge graph",
     "hierarchical_search": "Scanning document structure",
+    "raptor_search": "Connecting ideas across sections",
     "global_summary": "Summarizing documents",
     "web_search": "Searching web"
 }

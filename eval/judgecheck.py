@@ -69,7 +69,7 @@ def cmd_sample(args) -> int:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     spread = Counter(r["stratum"] for r in picked)
-    print(f"wrote {len(picked)} rows → {out}")
+    print(f"wrote {len(picked)} rows -> {out}")
     print(f"strata: {dict(sorted(spread.items()))}")
     print(f"pairs to label: {sum(len(r['required_facts']) for r in picked)}")
     print("\nFill in `human_covered` on each line: a list of true/false the same "
@@ -111,7 +111,7 @@ def _pairs(rows, judge_key="judge_covered"):
 def _report(judge_labels, human_labels, meta, title: str) -> None:
     n = len(judge_labels)
     if not n:
-        raise SystemExit("no labelled rows found — fill in `human_covered` first")
+        raise SystemExit("no labelled rows found; fill in `human_covered` first")
     agree = sum(1 for a, b in zip(judge_labels, human_labels) if a == b)
     k = cohen_kappa(judge_labels, human_labels)
     fp = [m for m, a, b in zip(meta, judge_labels, human_labels) if a and not b]
@@ -125,9 +125,9 @@ def _report(judge_labels, human_labels, meta, title: str) -> None:
     print(f"  judge says covered, reference says not   {len(fp)}  (inflates recall)")
     print(f"  reference says covered, judge says not   {len(fn)}  (deflates recall)")
     if k is not None:
-        verdict = ("substantial or better — safe to report" if k >= 0.8 else
-                   "moderate — usable, but state κ in the write-up" if k >= 0.6 else
-                   "poor — do not report numbers from this judge")
+        verdict = ("substantial or better - safe to report" if k >= 0.8 else
+                   "moderate - usable, but state κ in the write-up" if k >= 0.6 else
+                   "poor - do not report numbers from this judge")
         print(f"  verdict             {verdict}")
 
     for label, items in (("judge over-credits", fp), ("judge under-credits", fn)):
@@ -211,7 +211,7 @@ def cmd_replay(args) -> int:
     if args.out:
         Path(args.out).write_text(
             "\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
-        print(f"\nreplayed labels → {args.out}")
+        print(f"\nreplayed labels -> {args.out}")
     return 0
 
 
