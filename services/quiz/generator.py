@@ -14,6 +14,9 @@ BATCH_SIZE = 5
 SECTIONS_PER_ZONE = 6
 MAX_MATERIAL_CHARS = 900
 
+# Bounded top-up: total _run_pass calls per generate(), including the first.
+MAX_ATTEMPTS = 4
+
 _KEY_ALIASES = {
     "correctIndex": "correct_index",
     "answer_index": "correct_index",
@@ -64,7 +67,8 @@ class QuizQuestion(BaseModel):
             raise ValueError("need exactly 4 options")
         if any(not o for o in opts):
             raise ValueError("blank option")
-        if len({o.lower() for o in opts}) != 4:
+        # Near-dupes (spacing, punctuation, casing) are dropped; the top-up loop backfills.
+        if len({_norm_option(o) for o in opts}) != 4:
             raise ValueError("duplicate options")
         return opts
 
@@ -107,6 +111,13 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", (s or "").lower())).strip()
 
 
+def _norm_option(o: str) -> str:
+    # strip, collapse internal whitespace, drop trailing punctuation, case-fold
+    s = re.sub(r"\s+", " ", str(o).strip())
+    s = re.sub(r"[^\w)]+$", "", s)
+    return s.casefold()
+
+
 def _stems_close(a: str, b: str) -> bool:
     na, nb = _norm(a), _norm(b)
     if not na or not nb:
@@ -131,24 +142,30 @@ class QuizGenerator:
         if not material:
             return []
 
-        kept = self._dedup(await self._run_pass(material, n, difficulty, topic))
-        if len(kept) < n:
-            more = await self._run_pass(material, n - len(kept), difficulty, topic)
+        kept: list[QuizQuestion] = []
+        for _ in range(MAX_ATTEMPTS):
+            if len(kept) >= n:
+                break
+            before = len(kept)
+            more = await self._run_pass(material, n - before, difficulty, topic)
             kept = self._dedup(kept + more)
+            if len(kept) == before:
+                break  # a pass with zero net progress; more attempts will not help
+
+        if len(kept) < n:
+            print(f"[QuizGenerator] short quiz: wanted {n}, kept {len(kept)}")
 
         kept = self._resolve_sources(kept, material)
         return kept[:n]
 
     async def _run_pass(self, material, target, difficulty, topic) -> list[QuizQuestion]:
         out: list[QuizQuestion] = []
-        remaining = target
-        while remaining > 0:
-            ask = min(BATCH_SIZE, remaining)
+        while len(out) < target:
+            ask = min(BATCH_SIZE, target - len(out))
             parsed = self._parse((await self._call_llm(material, ask, difficulty, topic)))
-            out.extend(parsed)
-            remaining -= ask
             if not parsed:
                 break
+            out.extend(parsed)
         return out
 
     async def _call_llm(self, material, count, difficulty, topic) -> str:
