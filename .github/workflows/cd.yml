@@ -1,26 +1,21 @@
-name: CD
+name: Deploy
 
+# manual deploy, run it once ci is green
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
-    branches: [prod]
+  workflow_dispatch:
 
 concurrency:
-  group: cd-ai
+  group: deploy-ai
   cancel-in-progress: true
 
 jobs:
   deploy:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
 
       - uses: docker/login-action@v3
         with:
@@ -34,7 +29,7 @@ jobs:
           push: true
           tags: |
             ghcr.io/eureka-ai-solutions/ai:latest
-            ghcr.io/eureka-ai-solutions/ai:${{ github.event.workflow_run.head_sha }}
+            ghcr.io/eureka-ai-solutions/ai:${{ github.sha }}
 
       - name: Restart ai on the VM
         uses: appleboy/ssh-action@v1.2.0
@@ -42,4 +37,8 @@ jobs:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
-          script: ~/eureka/api/deploy/deploy.sh ai
+          script: |
+            cd ~/eureka/api/deploy
+            docker compose -f docker-compose.prod.yaml pull ai
+            docker compose -f docker-compose.prod.yaml up -d ai
+            docker image prune -f
