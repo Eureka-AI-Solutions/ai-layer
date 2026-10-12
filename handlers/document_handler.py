@@ -128,8 +128,15 @@ class DocumentHandler(BaseHandler):
     def document_converter(self):
         # docling pulls torch/transformers; only load it for non-plain-text uploads.
         if self._document_converter is None:
-            from docling.document_converter import DocumentConverter
-            self._document_converter = DocumentConverter()
+            from docling.document_converter import DocumentConverter, PdfFormatOption
+            from docling.datamodel.base_models import InputFormat
+            from docling.datamodel.pipeline_options import PdfPipelineOptions
+            # Digital PDFs carry a text layer; OCR only burns CPU.
+            pdf_options = PdfPipelineOptions()
+            pdf_options.do_ocr = False
+            self._document_converter = DocumentConverter(
+                format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=pdf_options)}
+            )
         return self._document_converter
 
     async def _on_document_created(self, document: DocumentCreatedEvent):
