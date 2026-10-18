@@ -96,3 +96,18 @@ class TestAnswerStyles:
     async def test_socratic_give_up_reverts_to_standard(self):
         prompt = await self._prompt_for("socratic", question="just tell me the answer")
         assert "Socratic tutor" not in prompt
+
+
+class TestHistoryCitationMarkers:
+    def _history(self):
+        from models.events.message import ChatHistoryMessage
+        return [
+            ChatHistoryMessage(role="user", content="What is in [1] the doc?"),
+            ChatHistoryMessage(role="assistant", content="The retry budget is three [1][2]. Also 【3†L1-L2】 it resets."),
+        ]
+
+    def test_assistant_markers_are_stripped(self):
+        from services.generation.generator import AnswerGenerator
+        text = AnswerGenerator(llm=None)._build_history(self._history())
+        assert "[1][2]" not in text and "【" not in text
+        assert "The retry budget is three" in text

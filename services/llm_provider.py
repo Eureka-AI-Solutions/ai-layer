@@ -1,6 +1,9 @@
 """Centralized LLM provider with named presets over OpenAI-compatible backends."""
 
-from llama_index.core.callbacks import CallbackManager, TokenCountingHandler
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+from llama_index.core.callbacks import CallbackManager, CBEventType, TokenCountingHandler
 from llama_index.llms.openai_like import OpenAILike
 import config
 
@@ -9,10 +12,45 @@ _TOKEN_HANDLERS: dict[str, TokenCountingHandler] = {}
 _PRESET_MODELS: dict[str, str] = {}
 
 
-def _handler_for(preset: str) -> TokenCountingHandler:
-    if preset not in _TOKEN_HANDLERS:
-        _TOKEN_HANDLERS[preset] = TokenCountingHandler(verbose=False)
-    return _TOKEN_HANDLERS[preset]
+# handlers are process-wide, a contextvar keeps each chat's tokens apart
+_SINK: ContextVar[list | None] = ContextVar("token_sink", default=None)
+
+
+@contextmanager
+def token_sink():
+    calls: list[tuple[str, str, int, int]] = []
+    token = _SINK.set(calls)
+    try:
+        yield calls
+    finally:
+        _SINK.reset(token)
+
+
+class _PresetTokenHandler(TokenCountingHandler):
+    def __init__(self, preset: str, model: str = ""):
+        super().__init__(verbose=False)
+        self.preset = preset
+        self.model = model
+
+    def on_event_end(self, event_type, payload=None, event_id="", **kwargs):
+        super().on_event_end(event_type, payload=payload, event_id=event_id, **kwargs)
+        sink = _SINK.get()
+        if sink is None or event_type != CBEventType.LLM or payload is None or not self.llm_token_counts:
+            return
+        event = self.llm_token_counts.pop()
+        sink.append((
+            self.preset,
+            self.model or _PRESET_MODELS.get(self.preset, self.preset),
+            int(event.prompt_token_count or 0),
+            int(event.completion_token_count or 0),
+        ))
+
+
+def _handler_for(preset: str, model: str = "") -> TokenCountingHandler:
+    key = f"{preset}:{model}" if model else preset
+    if key not in _TOKEN_HANDLERS:
+        _TOKEN_HANDLERS[key] = _PresetTokenHandler(preset, model)
+    return _TOKEN_HANDLERS[key]
 
 
 def reset_token_handlers() -> None:
@@ -24,8 +62,9 @@ def reset_token_handlers() -> None:
 def drain_token_events() -> list[tuple[str, str, int, int]]:
     """(preset, model, prompt_tokens, completion_tokens) per call since the last reset, then clear"""
     drained: list[tuple[str, str, int, int]] = []
-    for preset, handler in _TOKEN_HANDLERS.items():
-        model = _PRESET_MODELS.get(preset, preset)
+    for handler in _TOKEN_HANDLERS.values():
+        preset = handler.preset
+        model = handler.model or _PRESET_MODELS.get(preset, preset)
         for event in handler.llm_token_counts:
             drained.append((
                 preset,
@@ -88,10 +127,10 @@ _PROVIDERS = {
         "api_base": "https://openrouter.ai/api/v1",
         "api_key": config.OPEN_ROUTER_API_KEY,
         "models": {
-            "reasoning": "stepfun/step-3.5-flash:free",
-            "judge": "stepfun/step-3.5-flash:free",  # same model, cheaper eval settings; see _REASONING_EFFORT
+            "reasoning": "stepfun/step-3.5-flash",
+            "judge": "stepfun/step-3.5-flash",  # same model, cheaper eval settings; see _REASONING_EFFORT
             "fast": "meta-llama/llama-3.1-8b-instruct",
-            "generation": "qwen/qwen3.6-plus:free",
+            "generation": "anthropic/claude-haiku-5.5",
         },
     },
 }
@@ -119,12 +158,26 @@ _REASONING_EFFORT = {
 }
 
 
-def get_llm(preset: str = "fast") -> OpenAILike:
-    """llm for a preset, model pins an openrouter model for this call only"""
-    provider_name = config.LLM_PROVIDER
-    provider = _PROVIDERS.get(provider_name, _PROVIDERS["open_router"])
+def _resolve(preset: str) -> tuple[dict, str]:
+    name = getattr(config, f"LLM_{preset.upper()}_PROVIDER", "") or config.LLM_PROVIDER
+    provider = _PROVIDERS.get(name, _PROVIDERS["open_router"])
+    model = getattr(config, f"LLM_{preset.upper()}_MODEL", "") or provider["models"].get(
+        preset, provider["models"]["fast"]
+    )
+    return provider, model
 
-    model = provider["models"].get(preset, provider["models"]["fast"])
+
+def model_for(preset: str) -> str:
+    return _resolve(preset)[1]
+
+
+def get_llm(preset: str = "fast", model: str = "") -> OpenAILike:
+    """llm for a preset, model pins an openrouter model for this call only"""
+    pinned = bool(model)
+    if pinned:
+        provider = _PROVIDERS["open_router"]
+    else:
+        provider, model = _resolve(preset)
     temperature = _TEMPERATURES.get(preset, 0.1)
 
     additional_kwargs = {}
@@ -136,7 +189,8 @@ def get_llm(preset: str = "fast") -> OpenAILike:
             extra_body["reasoning_effort"] = effort
         additional_kwargs["extra_body"] = extra_body
 
-    _PRESET_MODELS[preset] = model
+    if not pinned:
+        _PRESET_MODELS[preset] = model
 
     return OpenAILike(
         model=model,
@@ -146,5 +200,5 @@ def get_llm(preset: str = "fast") -> OpenAILike:
         is_chat_model=True,
         max_tokens=_MAX_TOKENS.get(preset, 4096),
         additional_kwargs=additional_kwargs,
-        callback_manager=CallbackManager([_handler_for(preset)]),
+        callback_manager=CallbackManager([_handler_for(preset, model if pinned else "")]),
     )

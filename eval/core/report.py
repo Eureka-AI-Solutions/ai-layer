@@ -35,7 +35,7 @@ def print_case(rec: dict) -> None:
         return
     # a judge outage means missing numbers, not bad ones, so say it on the same line
     for err in rec.get("judge_errors", []):
-        print(f"  {RED}⚠ judge call failed{RESET} {DIM}(datum missing, not zero){RESET}: {err[:90]}")
+        print(f"  {RED}WARNING: judge call failed{RESET} {DIM}(datum missing, not zero){RESET}: {err[:90]}")
     if rec.get("abstained"):
         print(f"  {YELLOW}abstained{RESET} {DIM}(answered without asserting any checkable fact){RESET}")
 
@@ -50,9 +50,9 @@ def print_case(rec: dict) -> None:
     if rec.get("chronology_score") is not None:
         print(f"  chronology {_colour('_', rec['chronology_score'])}")
     for claim in rec["contradicted_claims"]:
-        print(f"  {RED}✗ contradicted:{RESET} {claim[:100]}")
+        print(f"  {RED}contradicted:{RESET} {claim[:100]}")
     for bad in rec["forbidden_violations"]:
-        print(f"  {RED}✗ forbidden claim asserted:{RESET} {bad}")
+        print(f"  {RED}forbidden claim asserted:{RESET} {bad}")
     for miss in rec["missed_facts"]:
         print(f"  {YELLOW}- missed:{RESET} {miss}")
 
@@ -186,10 +186,10 @@ def summarise(records: list[dict], meta: dict) -> dict:
 
 
 def print_summary(summary: dict) -> None:
-    print("\n" + "═" * 72)
+    print("\n" + "=" * 72)
     print(f"  {BOLD}{summary['suite']}{RESET}  |  runner={summary['runner']}  |  {summary['cases']} cases")
     print(f"  {DIM}judge {summary['judge_model']} | rubrics v{summary['rubric_version']} | prompts {summary['prompt_hash']}{RESET}")
-    print("─" * 72)
+    print("-" * 72)
     avg = summary["averages"]
     rows = [
         ("answer correctness", "answer_correctness", avg["answer_correctness"]),
@@ -235,7 +235,7 @@ def print_summary(summary: dict) -> None:
     if any(v is None for v in avg.values()):
         print(f"  {DIM}n/a = metric does not apply: no retrieval step to measure,"
               f" or every answer abstained{RESET}")
-    print("─" * 72)
+    print("-" * 72)
     print(f"  contradicted claims  {summary['contradicted_claims']}")
     print(f"  abstentions          {summary['abstentions']}  "
           f"{DIM}(asserted nothing; correct on questions the corpus cannot answer){RESET}")
@@ -249,7 +249,7 @@ def print_summary(summary: dict) -> None:
     econ = summary.get("economics") or {}
     if econ:
         from services.instrumentation import PRICING_SOURCE
-        print("─" * 72)
+        print("-" * 72)
         if econ.get("cost_usd_mean") is None:
             print(f"  cost / query         {DIM}unknown: no price for this model; "
                   f"set LC_PRICING{RESET}")
@@ -275,7 +275,7 @@ def print_summary(summary: dict) -> None:
 
     if summary["below_threshold"]:
         print(f"  {RED}below threshold: {', '.join(summary['below_threshold'])}{RESET}")
-    print("═" * 72)
+    print("=" * 72)
 
 
 def write(out_dir: Path, summary: dict, records: list[dict]) -> Path:
@@ -372,7 +372,7 @@ def write(out_dir: Path, summary: dict, records: list[dict]) -> Path:
             "",
         ]
         for err in r.get("judge_errors", []):
-            lines += [f"> ⚠ **judge call failed**: the affected metrics above are missing, "
+            lines += [f"> WARNING: **judge call failed**: the affected metrics above are missing, "
                       f"not zero: `{err[:160]}`", ""]
 
         # expected facts, ticked or crossed
@@ -382,10 +382,10 @@ def write(out_dir: Path, summary: dict, records: list[dict]) -> Path:
             lines.append("**Expected facts**")
             lines.append("")
             for fact in expected:
-                lines.append(f"- {'❌' if fact in missed else '✅'} {fact}")
+                lines.append(f"- {'[ ]' if fact in missed else '[x]'} {fact}")
             lines.append("")
         elif r.get("missed_facts"):
-            lines += ["**Missed facts**", ""] + [f"- ❌ {m}" for m in r["missed_facts"]] + [""]
+            lines += ["**Missed facts**", ""] + [f"- [ ] {m}" for m in r["missed_facts"]] + [""]
 
         lines += ["**Answer**", "", "> " + r["answer"].strip().replace("\n", "\n> "), ""]
 

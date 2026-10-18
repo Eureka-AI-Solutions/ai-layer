@@ -9,6 +9,8 @@ from typing import Any
 
 from llama_index.core.schema import NodeWithScore
 
+from services.utils import dominant_script
+
 # Passage prefix the cross-encoder reads; models truncate to their own limit anyway.
 MAX_PASSAGE_CHARS = 3_000
 
@@ -16,6 +18,17 @@ DEFAULT_MODELS = {
     "flashrank": "ms-marco-MiniLM-L-12-v2",
     "mxbai": "mixedbread-ai/mxbai-rerank-base-v2",
 }
+
+_ENGLISH_ONLY_MODELS = ("ms-marco-MiniLM-L-12-v2", "ms-marco-TinyBERT-L-2-v2")
+_SCRIPT_SAMPLE_CHARS = 500
+# The cross-encoder's rank is fused with the retrieval rank rather than replacing it.
+RRF_K = 60
+
+
+def _non_latin(text: str) -> bool:
+    script = dominant_script(text[:_SCRIPT_SAMPLE_CHARS])
+    return bool(script) and script != "LATIN"
+
 
 _DISABLED = ("", "off", "none", "false", "0")
 
@@ -110,21 +123,33 @@ class Reranker:
             print(f"[Reranker] scoring failed ({type(e).__name__}: {e}); keeping retrieval order")
             return nodes[:top_n] if top_n else nodes
 
-        order = sorted(range(len(nodes)), key=lambda i: scores[i], reverse=True)
+        by_model = sorted(range(len(nodes)), key=lambda i: scores[i], reverse=True)
+        model_rank = {i: r for r, i in enumerate(by_model)}
+        fused = {i: 1 / (RRF_K + i + 1) + 1 / (RRF_K + model_rank[i] + 1) for i in range(len(nodes))}
+        order = sorted(range(len(nodes)), key=lambda i: fused[i], reverse=True)
         out: list[NodeWithScore] = []
         for rank, i in enumerate(order[:top_n] if top_n else order):
             node = nodes[i]
-            node.score = scores[i]
+            node.score = fused[i]
             node.node.metadata["rerank_score"] = scores[i]
             node.node.metadata["rerank_position"] = rank
             out.append(node)
         return out
+
+    def _skips_non_latin(self, query: str, nodes: list[NodeWithScore]) -> bool:
+        """The English-only FlashRank models score non-Latin text near chance, so the retrieval order is better."""
+        if self.backend != "flashrank" or self.model not in _ENGLISH_ONLY_MODELS:
+            return False
+        non_latin = sum(_non_latin(n.text or "") for n in nodes)
+        return _non_latin(query) or non_latin * 2 > len(nodes)
 
     async def rerank(
         self, query: str, nodes: list[NodeWithScore], top_n: int = 6
     ) -> list[NodeWithScore]:
         """Reorder passages by relevance and keep the top N; loading and scoring run off the event loop."""
         if not nodes or not query.strip():
+            return nodes[:top_n] if top_n else nodes
+        if self._skips_non_latin(query, nodes):
             return nodes[:top_n] if top_n else nodes
         return await asyncio.to_thread(self._rerank_sync, query, nodes, top_n)
 

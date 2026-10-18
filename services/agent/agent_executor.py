@@ -1,5 +1,6 @@
 import re
 import time
+import traceback
 from typing import AsyncGenerator
 
 from langsmith import traceable
@@ -8,13 +9,15 @@ from qdrant_client import AsyncQdrantClient
 from llama_index.vector_stores.qdrant import QdrantVectorStore
 
 from clients.api_client import APIClient
-from models.events.message import ChatHistoryMessage
+from models.events.message import ChatHistoryMessage, RetrievalSettings
 from services.agent.state import AgentState
-from services.agent.answer_controls import resolve_focus_strategy
+from services.agent.answer_controls import RETRIEVAL_FOCUS, resolve_focus_strategy, resolve_settings
+from services.agent.batch import run_batch, split_questions
 from services.agent.tools import AgentTools
 from services.agent.prompts import (
     ABSTAIN_PROMPT,
     CONDENSE_QUESTION_PROMPT,
+    DECOMPOSE_PROMPT,
     ROUTE_PROMPT,
     CRAG_EVAL_PROMPT,
     REFORMULATE_PROMPT,
@@ -32,19 +35,32 @@ from services.generation.summarizer import Summarizer
 from services.web.web_searcher import WebSearcher
 from services.graph.knowledge_graph import KnowledgeGraph
 from services.llm_provider import get_llm
+from services.utils import dominant_script
 import config as _cfg
 
 
 
 VALID_ROUTES = ("conversational", "factual", "conceptual", "multi_hop", "comparison", "summarization", "web")
+POSITIONS = ("start", "end")
 CRAG_VERDICTS = ("correct", "ambiguous", "incorrect")
 
 # the grader sees whole chunks up to a total budget, a mid-chunk cut can flip the verdict
 _CRAG_TOTAL_CHARS = 18_000
 _CRAG_MAX_CHUNKS = 5
 
-FALLBACK_STRATEGIES = ["hierarchical_search", "hybrid_search", "vector_search", "global_summary", "web_search"]
+# fallback ladder: configured tree first, then broader. only graded strategies belong here
+MAX_TRACE_STEPS = 6
+MAX_SUB_QUERIES = 3
+DECOMPOSED_ROUTES = ("multi_hop", "comparison")
+POSITIONAL_ROUTES = ("comparison", "summarization", "conceptual", "multi_hop")
+TREE_STRATEGIES = ("hierarchical_search", "raptor_search")
+FALLBACK_STRATEGIES = ["hierarchical_search", "hybrid_search", "vector_search"]
 GRAPH_STRATEGIES = ["hybrid_graph_search", "graph_search"]
+MULTI_QUERY_STRATEGIES = ("vector_search", "hybrid_search", "hybrid_graph_search")
+
+
+def _script(text: str) -> str:
+    return dominant_script(text)
 
 
 class AgentExecutor:
@@ -59,8 +75,6 @@ class AgentExecutor:
         knowledge_graph: KnowledgeGraph | None = None,
         reranker: Reranker | None = None,
     ):
-        self._msg_id = None
-        self._sess_id = None
         self.fast_llm = get_llm("fast")
         self.reasoning_llm = get_llm("reasoning")
         self.generator = AnswerGenerator(llm=get_llm("generation"))
@@ -74,8 +88,8 @@ class AgentExecutor:
         _embed = OpenAIEmbedding(
             api_base="https://openrouter.ai/api/v1",
             api_key=_config.OPEN_ROUTER_API_KEY,
-            model_name="qwen/qwen3-embedding-8b",
-            dimensions=2560,
+            model_name=_config.EMBEDDING_MODEL,
+            dimensions=_config.EMBEDDING_DIMENSIONS,
         )
         self.hierarchical_searcher = HierarchicalSearcher(
             qdrant_client=qdrant_client,
@@ -130,6 +144,8 @@ class AgentExecutor:
         socratic: bool = False,
         retrieval_focus: str = "auto",
         answer_style: str = "standard",
+        retrieval_settings: RetrievalSettings | None = None,
+        state_out: list[AgentState] | None = None,
     ) -> tuple[AsyncGenerator[str, None] | None, list[dict]]:
         """
         Main entry point. Returns (stream_generator, citations)
@@ -137,37 +153,55 @@ class AgentExecutor:
         if answer_style == "standard" and socratic:
             answer_style = "socratic"
 
+        # The Go API appends the current message to `history`; prior turns must mean prior.
+        if history and history[-1].role == "user" and history[-1].content == question:
+            history = history[:-1]
+
         state = AgentState(
             question=question,
             document_ids=document_ids,
             history=history or [],
             socratic=socratic,
             answer_style=answer_style,
+            message_id=message_id,
+            session_id=session_id,
+            settings=resolve_settings(retrieval_settings),
+            retrieval_focus=retrieval_focus if retrieval_focus in RETRIEVAL_FOCUS else "auto",
         )
+        if state_out is not None:
+            state_out.append(state)
 
         pinned = resolve_focus_strategy(retrieval_focus)
         if pinned:
             state.force_strategy = pinned
             state.strategy_pinned_by = "user"
 
-        # Store for step reporting
-        self._msg_id = message_id
-        self._sess_id = session_id
-
         if not document_ids:
             print("> No document ids attached to the session, searching for user docs stored in the DB...")
-            await self._emit_step("Looking up your documents")
+            await self._emit_step(state, "Looking up your documents")
             stored_user_documents = await self.api_client.get_user_document_ids(user_id)
             document_ids = [doc.id for doc in stored_user_documents]
             print("> Found {} user documents.".format(len(document_ids)))
 
         state.document_ids = document_ids
 
+        await self._emit_step(state, "Analyzing your question")
+
         if len(document_ids) == 0:
-            await self._emit_step("Searching the web")
+            with instrumentation.stage("condense"):
+                await self._condense_question(state)
+            with instrumentation.stage("route"):
+                await self._route(state)
+            if state.strategy == "direct_answer":
+                await self._emit_step(state, "Generating response")
+                return self._stream_response(state), []
+            await self._emit_step(state, "Searching the web")
             return await self._stream_from_web_search(state)
 
-        await self._emit_step("Analyzing your question")
+        questions = split_questions(question)
+        if questions:
+            await self._emit_step(state, f"Answering {len(questions)} questions")
+            return await run_batch(self, state, questions)
 
         # adjusts the state
         await self._plan(state)
@@ -176,18 +210,18 @@ class AgentExecutor:
             if not state.nodes:
                 if state.rejected_by_crag:
                     print("[Agent] Sources rejected as irrelevant, abstaining")
-                    await self._emit_step("No relevant passages found")
-                    return self._stream_abstention(state), []
+                    await self._emit_step(state, "No relevant passages found")
+                    return self._abstain(state)
 
-                await self._emit_step("Searching the web")
+                await self._emit_step(state, "Searching the web")
                 return await self._stream_from_web_search(state)
 
-            state.citations = self.generator.build_citations(state.nodes)
+            state.citations = self.generator.build_citations(state.nodes, self._top_n(state))
 
-        await self._emit_step("Generating response")
+        await self._emit_step(state, "Generating response")
         return self._stream_response(state), state.citations
     
-    async def update_chat_title(self, curr_title: str, latest_messages: list[ChatHistoryMessage]):
+    async def update_chat_title(self, session_id: str, curr_title: str, latest_messages: list[ChatHistoryMessage]):
         formatted = "\n".join(f"{m.role.upper()}: {m.content}" for m in latest_messages)
         prompt = UPDATE_CHAT_TITLE_PROMPT.format(
             curr_title=curr_title,
@@ -199,14 +233,14 @@ class AgentExecutor:
         if result == TITLE_UNCHANGED_CONSTANT or result == curr_title:
             return
         
-        await self.api_client.update_chat_title(self._sess_id, result)
+        await self.api_client.update_chat_title(session_id, result)
 
-    async def _emit_step(self, step: str):
+    async def _emit_step(self, state: AgentState, step: str):
         """Send a pipeline step update to the client via SSE."""
-        if self._msg_id and self._sess_id:
+        if state.message_id and state.session_id:
             await self.api_client.send_step(
-                message_id=self._msg_id,
-                session_id=self._sess_id,
+                message_id=state.message_id,
+                session_id=state.session_id,
                 step=step,
             )
 
@@ -221,32 +255,51 @@ class AgentExecutor:
         if state.strategy == "direct_answer":
             return
 
+        if state.route in DECOMPOSED_ROUTES:
+            with instrumentation.stage("decompose"):
+                await self._decompose(state)
+
         while state.has_budget:
             state.iteration += 1
             print(f"[Agent] Iteration {state.iteration}/{state.max_iterations}, " f"strategy={state.strategy}")
 
-            await self._emit_step(STRATEGY_LABELS.get(state.strategy, "Retrieving context"))
+            await self._emit_step(state, STRATEGY_LABELS.get(state.strategy, "Retrieving context"))
+            step_started = time.perf_counter()
+            query = state.current_query
             with instrumentation.stage("retrieve"):
-                state.nodes = await self.tools.execute(state.strategy, state)
+                try:
+                    state.nodes = await self.tools.execute(state.strategy, state)
+                except Exception as e:
+                    # a failing strategy counts as empty so the ladder moves on
+                    print(f"[Agent] {state.strategy} failed ({type(e).__name__}: {e}); treating as no results")
+                    traceback.print_exc()
+                    state.nodes = []
 
             state.strategies_tried.append(state.strategy)
+            crag = None
 
-            if state.nodes and self._should_grade(state.strategy):
-                await self._emit_step("Checking the sources")
+            # Corrective RAG: similar is not the same as relevant; irrelevant context counts as none.
+            if state.nodes and self._should_grade(state.strategy) and self._relevance_check_on(state):
+                await self._emit_step(state, "Checking the sources")
                 with instrumentation.stage("grade"):
                     await self._crag_evaluate(state)
                 print(f"[Agent] CRAG verdict: {state.crag_verdict} "
                       f"(confidence {state.confidence:.2f}) for {state.strategy}")
-                if state.crag_verdict == "incorrect":
-                    state.rejected_by_crag = True
-                    state.nodes = []
+                crag = {"verdict": state.crag_verdict, "confidence": state.confidence}
+
+            # record the step before a rejection empties nodes
+            self._record_step(state, query, crag, step_started)
+
+            if crag and state.crag_verdict == "incorrect":
+                state.rejected_by_crag = True
+                state.nodes = []
 
             if not state.nodes:
                 next_strategy = self._next_strategy(state)
                 if next_strategy:
                     state.strategy = next_strategy
                 else:
-                    await self._emit_step("Reformulating query")
+                    await self._emit_step(state, "Reformulating query")
                     with instrumentation.stage("reformulate"):
                         await self._reformulate(state)
                     state.strategy = "hybrid_search"
@@ -273,6 +326,9 @@ class AgentExecutor:
         # A rewrite that lost the question entirely is worse than no rewrite.
         if not rewritten or len(rewritten) > 400:
             return
+        if _script(rewritten) != _script(state.question):
+            print(f"[Agent] Condensed question changed script, using it as typed: {rewritten!r}")
+            return
 
         if rewritten != state.question:
             print(f"[Agent] Condensed: {state.question!r} -> {rewritten!r}")
@@ -292,6 +348,36 @@ class AgentExecutor:
         return "\n\n".join(parts)
 
     @staticmethod
+    def _generation_llm(state: AgentState):
+        model = state.settings.generation_model if state.settings else None
+        return get_llm("generation", model=model) if model else None
+
+    def _top_n(self, state: AgentState) -> int | None:
+        return state.settings.top_n if state.settings else None
+
+    def _kept(self, state: AgentState) -> int:
+        return len(self.generator.select_source_nodes(state.nodes, top_n=self._top_n(state)))
+
+    def _record_step(self, state: AgentState, query: str, crag: dict | None, started: float) -> None:
+        if len(state.steps) >= MAX_TRACE_STEPS:
+            return
+        state.steps.append({
+            "strategy": state.strategy,
+            "query": query,
+            "depth": state.retrieval_depth if state.strategy in TREE_STRATEGIES else "",
+            "candidates": self.tools.candidates_for(state.strategy, state),
+            "kept": self._kept(state),
+            "crag": crag,
+            "ms": int((time.perf_counter() - started) * 1000),
+            "queries": list(state.sub_queries) if state.strategy in MULTI_QUERY_STRATEGIES else [],
+            "coverage": list(state.coverage) if state.strategy == "global_summary" else [],
+        })
+
+    @staticmethod
+    def _relevance_check_on(state: AgentState) -> bool:
+        return state.settings is None or state.settings.relevance_check
+
+    @staticmethod
     def _should_grade(strategy: str) -> bool:
         """summaries aren't graded, they are about the document by definition"""
         return strategy not in ("global_summary", "direct_answer")
@@ -299,9 +385,10 @@ class AgentExecutor:
     @traceable(name="route", run_type="llm")
     async def _route(self, state: AgentState) -> dict:
         """classify the query and pick the first strategy, a pin overrides it"""
-        prompt = ROUTE_PROMPT.format(question=state.question)
-        result = (await self.fast_llm.acomplete(prompt)).text.strip().lower()
-        route = result if result in VALID_ROUTES else "conceptual"
+        prompt = ROUTE_PROMPT.format(question=state.current_query)
+        tokens = (await self.fast_llm.acomplete(prompt)).text.strip().lower().replace(",", " ").split()
+        route = tokens[0] if tokens and tokens[0] in VALID_ROUTES else "conceptual"
+        state.position = tokens[1] if len(tokens) > 1 and tokens[1] in POSITIONS else ""
 
         if state.force_strategy:
             if route == "conversational":
@@ -322,6 +409,8 @@ class AgentExecutor:
 
         state.route = route
         state.strategy = self.tools.get_strategy_for_route(state.route)
+        if route in POSITIONAL_ROUTES and state.position:
+            state.strategy = "global_summary"
     
         print(f"[Agent] Route: {state.route}, strategy: {state.strategy}")
         return {"route": state.route, "strategy": state.strategy}
@@ -343,6 +432,7 @@ class AgentExecutor:
 
         try:
             result = (await self.reasoning_llm.acomplete(prompt)).text.strip().lower()
+            # Word-bounded, "incorrect" first: "correct" is a substring of "incorrect".
             state.crag_verdict = "ambiguous"
             for verdict in ("incorrect", "ambiguous", "correct"):
                 if re.search(rf"\b{verdict}\b", result):
@@ -367,6 +457,26 @@ class AgentExecutor:
         # Confidence: based on CRAG verdict (the LLM evaluation is the real signal)
         verdict_confidence = {"correct": 0.9, "ambiguous": 0.5, "incorrect": 0.1}
         state.confidence = verdict_confidence.get(state.crag_verdict, 0.5)
+
+    @traceable(name="decompose", run_type="llm")
+    async def _decompose(self, state: AgentState) -> None:
+        try:
+            raw = (await self.fast_llm.acomplete(DECOMPOSE_PROMPT.format(question=state.current_query))).text
+        except Exception as e:
+            print(f"[Agent] Decomposition failed: {e}")
+            return
+        script = _script(state.current_query)
+        seen = {state.current_query.strip().lower()}
+        queries = []
+        for line in raw.splitlines():
+            q = line.strip().lstrip("-*0123456789.) ").strip().strip('"')
+            if not q or len(q) > 300 or q.lower() in seen or _script(q) != script:
+                continue
+            seen.add(q.lower())
+            queries.append(q)
+        state.sub_queries = queries[:MAX_SUB_QUERIES]
+        if state.sub_queries:
+            print(f"[Agent] Sub-queries: {state.sub_queries}")
 
     @traceable(name="reformulate", run_type="llm")
     async def _reformulate(self, state: AgentState):
@@ -396,13 +506,28 @@ class AgentExecutor:
 
     async def _stream_from_web_search(self, state: AgentState) -> tuple[AsyncGenerator[str, None] | None, list[dict]]:
         print(f"[Agent] Falling back to web search for: {state.current_query[:80]}")
-        nodes, citations = await self.web_searcher.search(state.current_query)
+        query = state.current_query
+        started = time.perf_counter()
+        nodes, citations = await self.web_searcher.search(query)
 
         state.nodes = nodes
         state.citations = citations
+        state.strategy = "web_search"
+        self._record_step(state, query, None, started)
+
+        if not nodes:
+            print("[Agent] Web search returned nothing, abstaining")
+            await self._emit_step(state, "No sources found")
+            return self._abstain(state)
 
         stream = self._stream_response(state)
         return stream, state.citations
+
+    def _abstain(self, state: AgentState) -> tuple[AsyncGenerator[str, None], list[dict]]:
+        state.abstained = True
+        state.nodes = []
+        state.citations = []
+        return self._stream_abstention(state), []
 
     def _next_strategy(self, state: AgentState) -> str | None:
         """Return next untried strategy, or None."""
@@ -417,7 +542,7 @@ class AgentExecutor:
     async def _stream_response(self, state: AgentState) -> AsyncGenerator[str, None]:
         """Generate answer, collecting text for self-RAG check after streaming."""
         print("> Streaming response...")
-        selected = self.generator.select_source_nodes(state.nodes)
+        selected = self.generator.select_source_nodes(state.nodes, top_n=self._top_n(state))
         instrumentation.note_context(
             chars=sum(len(n.text) for n in selected),
             nodes=len(selected),
@@ -431,6 +556,9 @@ class AgentExecutor:
             history=state.history,
             style=state.answer_style or "standard",
             socratic=state.socratic,
+            temperature=state.settings.temperature if state.settings else None,
+            top_n=self._top_n(state),
+            llm=self._generation_llm(state),
         ):
             instrumentation.mark_first_token()
             full_text += chunk

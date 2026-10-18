@@ -45,8 +45,8 @@ class DocumentHandler(BaseHandler):
         self.embed_model = OpenAIEmbedding(
             api_base="https://openrouter.ai/api/v1",
             api_key=config.OPEN_ROUTER_API_KEY,
-            model_name="qwen/qwen3-embedding-8b",
-            dimensions=2560
+            model_name=config.EMBEDDING_MODEL,
+            dimensions=config.EMBEDDING_DIMENSIONS
         )
         assert self.embed_model.dimensions is not None
 
@@ -165,10 +165,8 @@ class DocumentHandler(BaseHandler):
             else:
                 from docling_core.types.io import DocumentStream
                 source = DocumentStream(name=document.name, stream=io.BytesIO(resp.content))
-                parsed_document = self.document_converter.convert(source).document
-
                 _PAGE_MARKER = "<<<PAGE_BREAK>>>"
-                md_with_markers = parsed_document.export_to_markdown(page_break_placeholder=_PAGE_MARKER)
+                md_with_markers = await asyncio.to_thread(self._convert_to_markdown, source, _PAGE_MARKER)
 
                 clean_offset = 0
                 for page_idx, part in enumerate(md_with_markers.split(_PAGE_MARKER)):
@@ -203,7 +201,10 @@ class DocumentHandler(BaseHandler):
                 for n in nodes if n.metadata.get("section_path")
             }
 
-            await self.api_client.update_document_status(doc_id, "ready", 100)
+            if config.HIERARCHY_MODE in ("structural", "raptor", "both"):
+                await self.api_client.update_document_status(doc_id, "summarizing", 95)
+            else:
+                await self.api_client.update_document_status(doc_id, "ready", 100)
 
             # Register Section nodes in Neo4j
             if self.knowledge_graph:
@@ -214,17 +215,10 @@ class DocumentHandler(BaseHandler):
                     except Exception as e:
                         print(f"[DocumentHandler] Section graph upsert failed: {e}")
 
-            mode = config.HIERARCHY_MODE
-            if mode in ("structural", "both"):
-                self._spawn_background(
-                    self.hierarchy_builder.build(doc_id, document.name, nodes),
-                    f"hierarchy build for {doc_id}",
-                )
-            if mode in ("raptor", "both"):
-                self._spawn_background(
-                    self.raptor_builder.build(doc_id, document.name, nodes),
-                    f"raptor build for {doc_id}",
-                )
+            # trees build in the background, the document stays summarizing until they finish
+            self._spawn_background(
+                self._build_trees(doc_id, document.name, nodes), f"tree builds for {doc_id}"
+            )
             if self.knowledge_graph and nodes:
                 self._spawn_background(
                     self._build_graph(nodes, doc_id), f"graph build for {doc_id}"
@@ -264,6 +258,59 @@ class DocumentHandler(BaseHandler):
             except Exception as e:
                 print(f"[DocumentHandler] Graph cleanup failed: {e}")
 
+    def _convert_to_markdown(self, source, page_marker: str) -> str:
+        parsed = self.document_converter.convert(source).document
+        return parsed.export_to_markdown(page_break_placeholder=page_marker)
+
+    async def _build_trees(self, doc_id: str, doc_name: str, nodes: list, skip_existing: bool = False) -> None:
+        mode = config.HIERARCHY_MODE
+        try:
+            if mode in ("structural", "both") and not (skip_existing and await self._has_points("doc_hierarchy", doc_id)):
+                try:
+                    await self.hierarchy_builder.build(doc_id, doc_name, nodes)
+                except Exception as e:
+                    print(f"[DocumentHandler] hierarchy build for {doc_id} failed: {e!r}")
+            if mode in ("raptor", "both") and self.raptor_builder is not None and not (
+                skip_existing and await self._has_points("doc_raptor", doc_id)
+            ):
+                try:
+                    await self.raptor_builder.build(doc_id, doc_name, nodes)
+                except Exception as e:
+                    print(f"[DocumentHandler] raptor build for {doc_id} failed: {e!r}")
+        finally:
+            await self.api_client.update_document_status(doc_id, "ready", 100)
+
+    async def _has_points(self, collection: str, doc_id: str) -> bool:
+        try:
+            result = await self.qdrant_client.count(
+                collection_name=collection,
+                count_filter=Filter(must=[FieldCondition(key="doc_id", match=MatchAny(any=[doc_id]))]),
+                exact=True,
+            )
+            return result.count > 0
+        except Exception as e:
+            print(f"[DocumentHandler] count on {collection} failed: {e!r}")
+            return False
+
+    async def resume_tree_builds(self) -> int:
+        from services.retrieval.searcher import DocumentSearcher
+
+        try:
+            stuck = await self.api_client.get_documents_by_status("summarizing")
+        except Exception as e:
+            print(f"[DocumentHandler] could not list documents to resume: {e!r}")
+            return 0
+        searcher = DocumentSearcher(index=self.index, vector_store=self.vector_store, qdrant_client=self.qdrant_client)
+        for doc in stuck:
+            nodes = await searcher.fetch_all_nodes([doc.id])
+            if not nodes:
+                await self.api_client.update_document_status(doc.id, "failed", 0)
+                continue
+            nodes.sort(key=lambda n: n.metadata.get("start_char") or 0)
+            print(f"[DocumentHandler] resuming tree builds for {doc.name} ({len(nodes)} chunks)")
+            self._spawn_background(self._build_trees(doc.id, doc.name, nodes, skip_existing=True), f"resumed tree builds for {doc.id}")
+        return len(stuck)
+
     def _spawn_background(self, coro, label: str) -> None:
         """Run a coroutine detached, but surface its failure instead of dropping it."""
         task = asyncio.create_task(coro)
@@ -298,7 +345,8 @@ class DocumentHandler(BaseHandler):
             if end is None or end <= pos:
                 end = pos + len(node.text)
 
-            path = self.markdown_structure_parser.section_path(section_roots, pos)
+            # label by the chunk's midpoint, its start may sit in the previous section's tail
+            path = self.markdown_structure_parser.section_path(section_roots, (pos + end) // 2)
             section_counters[path] = section_counters.get(path, 0) + 1
 
             node.metadata["section_path"] = path
@@ -338,14 +386,14 @@ class DocumentHandler(BaseHandler):
 
 
         # Parse into nodes
-        nodes = self.document_splitter.get_nodes_from_documents([document])
+        nodes = await asyncio.to_thread(self.document_splitter.get_nodes_from_documents, [document])
         await self.api_client.update_document_status(doc_id, "processing", 60)
 
         if tag_nodes:
             tag_nodes(nodes)
 
         # Insert into vector store
-        self.index.insert_nodes(nodes)
+        await asyncio.to_thread(self.index.insert_nodes, nodes)
         await self.api_client.update_document_status(doc_id, "processing", 95)
 
         return nodes

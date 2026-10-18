@@ -1,5 +1,6 @@
 from llama_index.core.schema import TextNode
 
+from services.generation.generator import AnswerGenerator
 from services.generation.summarizer import Summarizer
 from tests.fakes import FakeHierarchicalSearcher, FakePoint, FakeQdrant, FakeSearcher, double
 
@@ -66,3 +67,28 @@ class TestHandleGlobalSummary:
 
         assert len(nodes) == 10
         assert len(citations) == 10
+
+
+class TestWholeDocumentCoverage:
+    async def test_one_overview_per_selected_document(self):
+        qdrant = FakeQdrant(scroll_points=[doc_point(doc_id="doc-2"), doc_point(doc_id="doc-1")])
+        hierarchical = FakeHierarchicalSearcher(zones={"z": [section_point("s", 1, 1, 0, 10)]})
+        summarizer = build_summarizer(qdrant, hierarchical)
+
+        nodes = await summarizer._summarize_from_hierarchy(["doc-1", "doc-2"])
+
+        overviews = [n for n in nodes if n.node.get_content().startswith("[Overview of")]
+        assert [n.node.metadata["id"] for n in overviews] == ["doc-1", "doc-2"]
+
+    async def test_sampled_chunks_all_fit_the_prompt_budget(self):
+        chunks = [
+            TextNode(text="x" * 3500, metadata={"id": "doc-1", "start_char": i * 4000})
+            for i in range(300)
+        ]
+        summarizer = build_summarizer(searcher=FakeSearcher(all_nodes=chunks))
+
+        sampled = await summarizer._sample_chunks_for_summary(["doc-1"])
+        selected = AnswerGenerator(llm=double(None)).select_source_nodes(sampled)
+
+        assert len(selected) == len(sampled), "the tail of the document must not be cut by the budget"
+        assert sampled[-1].node.metadata["start_char"] > 1_000_000

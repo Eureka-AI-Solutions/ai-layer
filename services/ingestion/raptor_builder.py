@@ -14,7 +14,8 @@ from services.ingestion.hierarchy_builder import _clean_summary
 from services.agent.prompts import RAPTOR_CLUSTER_SUMMARY_PROMPT
 from services.llm_provider import get_llm
 from services.retrieval.raptor_searcher import DOC_RAPTOR_COLLECTION
-from services.utils import strip_think_tag
+from services.ratelimit import estimate_tokens, ingest_budget
+from services.utils import retry_async, strip_think_tag
 
 MAX_LEVELS = 5
 # matches HierarchyBuilder's section budget so costs are comparable
@@ -31,6 +32,8 @@ class RaptorBuilder:
     @traceable(name="build_raptor", run_type="chain")
     async def build(self, doc_id: str, doc_name: str, nodes: list) -> dict:
         """Build the tree and index every summary node; leaves stay in user_docs."""
+        await self.delete_document(doc_id)
+
         leaves = [n for n in nodes if (n.text or "").strip()]
         if not leaves:
             return {"levels": 0, "nodes": 0, "reducer": REDUCER}
@@ -119,19 +122,31 @@ class RaptorBuilder:
                                   level: int) -> list[str]:
         semaphore = asyncio.Semaphore(CONCURRENCY)
 
-        async def one(members: list[int]) -> str:
+        async def summarise(parts: list[str]) -> str:
             async with semaphore:
-                body = "\n\n---\n\n".join(texts[i] for i in members)
+                body = "\n\n---\n\n".join(parts)
                 prompt = RAPTOR_CLUSTER_SUMMARY_PROMPT.format(
-                    level=level, count=len(members),
+                    level=level, count=len(parts),
                     content=body[:MAX_SUMMARY_INPUT_CHARS],
                 )
-                try:
-                    raw = (await self.fast_llm.acomplete(prompt)).text
-                except Exception as e:
-                    print(f"[RaptorBuilder] cluster summary failed at level {level}: {e}")
+                async def call():
+                    await ingest_budget.acquire(estimate_tokens(prompt))
+                    return await self.fast_llm.acomplete(prompt)
+
+                response = await retry_async(call, f"RaptorBuilder level {level} cluster summary")
+                if response is None:
                     return ""
-                return _clean_summary(strip_think_tag(raw))
+                return _clean_summary(strip_think_tag(response.text))
+
+        async def one(members: list[int]) -> str:
+            parts = [texts[i] for i in members]
+            batches = _batches(parts, MAX_SUMMARY_INPUT_CHARS)
+            if len(batches) == 1:
+                return await summarise(batches[0])
+            partial = [s for s in await asyncio.gather(*(summarise(b) for b in batches)) if s]
+            if not partial:
+                return ""
+            return await summarise(partial)
 
         return await asyncio.gather(*(one(m) for m in clusters))
 
@@ -142,6 +157,18 @@ class RaptorBuilder:
                 must=[FieldCondition(key="doc_id", match=MatchValue(value=doc_id))]
             ),
         )
+
+
+def _batches(parts: list[str], max_chars: int) -> list[list[str]]:
+    batches: list[list[str]] = [[]]
+    used = 0
+    for part in parts:
+        if batches[-1] and used + len(part) > max_chars:
+            batches.append([])
+            used = 0
+        batches[-1].append(part)
+        used += len(part)
+    return batches
 
 
 def _hull(member_spans: list[tuple], with_pages: bool = False):

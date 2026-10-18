@@ -196,8 +196,8 @@ def render(results: list[SystemResult], allow_unequal: bool, min_questions: int)
                             f"metrics are excluded, not zeroed")
 
     if problems:
-        lines += ["", "VALIDITY", "─" * 78]
-        lines += [f"  ⚠ {p}" for p in problems]
+        lines += ["", "VALIDITY", "-" * 78]
+        lines += [f"  WARNING: {p}" for p in problems]
 
     if not usable:
         lines += ["", "nothing usable to compare"]
@@ -205,7 +205,7 @@ def render(results: list[SystemResult], allow_unequal: bool, min_questions: int)
 
     # headline
     lines += ["", "HEADLINE  (answerable strata A-D, F, G; stratum E scored separately)",
-              "─" * 78,
+              "-" * 78,
               f"  {'system':<{w}} {'n':>4} {'answered':>9} {'key-facts':>20} "
               f"{'correctness':>13} {'contra':>7}"]
     for r in usable:
@@ -235,7 +235,7 @@ def render(results: list[SystemResult], allow_unequal: bool, min_questions: int)
 
     # abstention
     lines += ["", "ABSTENTION  (stratum E: the corpus genuinely does not answer these)",
-              "─" * 78,
+              "-" * 78,
               f"  {'system':<{w}} {'declines correctly':>19} {'falsely declines':>18}"]
     for r in usable:
         aq = _mean([x for v in r.abstention_quality().values() for x in v])
@@ -247,14 +247,14 @@ def render(results: list[SystemResult], allow_unequal: bool, min_questions: int)
 
     # per stratum
     order = sorted(STRATA)
-    lines += ["", "KEY-FACT RECALL BY STRATUM", "─" * 78,
+    lines += ["", "KEY-FACT RECALL BY STRATUM", "-" * 78,
               f"  {'system':<{w}} " + " ".join(f"{STRATA[k][:9]:>10}" for k in order)]
     for r in usable:
         cells = r.per_stratum("key_fact_recall")
         lines.append(f"  {r.label:<{w}} " + " ".join(f"{_fmt(cells.get(k)):>10}" for k in order))
 
-    # ── economics ───────────────────────────────────────────────────────────
-    lines += ["", "COST, LATENCY AND VERBOSITY", "─" * 78,
+    # economics
+    lines += ["", "COST, LATENCY AND VERBOSITY", "-" * 78,
               f"  {'system':<{w}} {'$/query':>10} {'p50 ms':>8} {'chars':>7} {'claims':>7}"]
     for r in usable:
         c = r.cost()

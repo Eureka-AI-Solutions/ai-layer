@@ -118,15 +118,15 @@ def _report(judge_labels, human_labels, meta, title: str) -> None:
     fn = [m for m, a, b in zip(meta, judge_labels, human_labels) if b and not a]
 
     print(f"\n{title}")
-    print("─" * 72)
+    print("-" * 72)
     print(f"  pairs compared      {n}")
     print(f"  raw agreement       {agree / n:.1%}")
-    print(f"  Cohen's κ           {'undefined (one rater used a single label)' if k is None else f'{k:.3f}'}")
+    print(f"  Cohen's kappa       {'undefined (one rater used a single label)' if k is None else f'{k:.3f}'}")
     print(f"  judge says covered, reference says not   {len(fp)}  (inflates recall)")
     print(f"  reference says covered, judge says not   {len(fn)}  (deflates recall)")
     if k is not None:
         verdict = ("substantial or better - safe to report" if k >= 0.8 else
-                   "moderate - usable, but state κ in the write-up" if k >= 0.6 else
+                   "moderate - usable, but state kappa in the write-up" if k >= 0.6 else
                    "poor - do not report numbers from this judge")
         print(f"  verdict             {verdict}")
 
@@ -189,7 +189,7 @@ def cmd_replay(args) -> int:
         row["replay_covered"] = res
 
     if judge.failures:
-        print(f"⚠ {len(judge.failures)} judge call(s) failed and are excluded: {judge.failures[0]}")
+        print(f"WARNING: {len(judge.failures)} judge call(s) failed and are excluded: {judge.failures[0]}")
 
     # against the reference judge, tells whether swapping judges changes anything
     a, b, meta = [], [], []

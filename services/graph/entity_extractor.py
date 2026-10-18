@@ -17,7 +17,7 @@ Sections:
 Reply with a JSON array only, no markdown:
 [{{"name": "...", "type": "...", "description": "..."}}]
 
-Deduplicate — if the same entity appears in multiple sections, return it once."""
+Deduplicate - if the same entity appears in multiple sections, return it once."""
 
 
 class EntityExtractor:

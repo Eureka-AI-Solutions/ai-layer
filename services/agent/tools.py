@@ -3,6 +3,8 @@ Tools the agent can invoke. Each tool is a retrieval strategy
 that returns NodeWithScore results.
 """
 
+import time
+
 from langsmith import traceable
 from llama_index.core.schema import NodeWithScore
 
@@ -13,8 +15,12 @@ from services.retrieval.hierarchical_searcher import HierarchicalSearcher
 from services.retrieval.raptor_searcher import RaptorSearcher
 from services.graph.graph_retriever import GraphRetriever
 from services.graph.knowledge_graph import KnowledgeGraph
+from services import instrumentation
 from services.agent.state import AgentState
 from services.web.web_searcher import WebSearcher
+
+
+PER_DOCUMENT_ROUTES = ("comparison", "multi_hop", "summarization")
 
 
 class AgentTools:
@@ -42,23 +48,73 @@ class AgentTools:
         self.reranker = reranker or Reranker(backend="off")
         self.rerank_top_n = rerank_top_n
 
+    def top_n_for(self, state: AgentState) -> int:
+        return state.settings.top_n if state.settings else self.rerank_top_n
+
+    def raptor_pool_for(self, state: AgentState) -> int:
+        return max(4 * self.top_n_for(state), 24)
+
+    def candidates_for(self, strategy: str, state: AgentState) -> int | None:
+        if strategy == "raptor_search":
+            return self.raptor_pool_for(state)
+        if strategy in ("vector_search", "hybrid_search", "hybrid_graph_search") and state.settings:
+            return state.settings.candidates
+        return None
+
+    @staticmethod
+    def _pool_kwargs(state: AgentState) -> dict:
+        return {"top_k": state.settings.candidates} if state.settings else {}
+
+    async def _rerank(
+        self, state: AgentState, nodes: list[NodeWithScore], top_n: int | None = None
+    ) -> list[NodeWithScore]:
+        top_n = top_n or self.top_n_for(state)
+        if state.settings and not state.settings.rerank:
+            return sorted(nodes, key=lambda n: n.score or 0.0, reverse=True)[:top_n]
+        started = time.perf_counter()
+        try:
+            return await self.reranker.rerank(state.current_query, nodes, top_n)
+        finally:
+            instrumentation.record_rerank((time.perf_counter() - started) * 1000)
+
     async def vector_search(self, state: AgentState) -> list[NodeWithScore]:
-        nodes = await self.searcher.fast_search(
-            state.current_query, state.document_ids
-        )
-        return await self.reranker.rerank(state.current_query, nodes, self.rerank_top_n)
+        return await self._search(state, self.searcher.fast_search)
 
     async def hybrid_search(self, state: AgentState) -> list[NodeWithScore]:
-        nodes = await self.searcher.hybrid_search(
-            state.current_query, state.document_ids
-        )
-        return await self.reranker.rerank(state.current_query, nodes, self.rerank_top_n)
+        return await self._search(state, self.searcher.hybrid_search)
+
+    def _document_groups(self, state: AgentState) -> list[list[str]]:
+        if len(state.document_ids) > 1 and state.route in PER_DOCUMENT_ROUTES:
+            return [[d] for d in state.document_ids]
+        return [list(state.document_ids)]
+
+    async def _search(self, state: AgentState, search) -> list[NodeWithScore]:
+        groups = self._document_groups(state)
+        queries = [state.current_query, *state.sub_queries]
+        pool = state.settings.candidates if state.settings else None
+        if pool and len(groups) > 1:
+            pool = max(pool // len(groups), 6)
+        kwargs = {"top_k": pool} if pool else {}
+        top_n = self.top_n_for(state)
+        per_group = max(top_n // len(groups), 2) if len(groups) > 1 else top_n
+
+        out: list[NodeWithScore] = []
+        for group in groups:
+            merged: dict[str, NodeWithScore] = {}
+            for query in queries:
+                for node in await search(query, group, **kwargs):
+                    key = node.node.node_id
+                    if key not in merged or (node.score or 0.0) > (merged[key].score or 0.0):
+                        merged[key] = node
+            ranked = await self._rerank(state, list(merged.values()), top_n=per_group)
+            out.extend(ranked)
+        return out
 
     async def graph_search(self, state: AgentState) -> list[NodeWithScore]:
         """Search the knowledge graph for entity relationships."""
         if not self.graph_retriever:
             return []
-        return await self.graph_retriever.retrieve(state.current_query)
+        return await self.graph_retriever.retrieve(state.current_query, state.document_ids)
 
     async def hybrid_graph_search(self, state: AgentState) -> list[NodeWithScore]:
         """Combine hybrid text search with graph search for richer context."""
@@ -91,7 +147,7 @@ class AgentTools:
 
         # rerank chunks only, summary nodes are one per section already
         if depth == "chunks":
-            return await self.reranker.rerank(state.current_query, nodes, self.rerank_top_n)
+            return await self._rerank(state, nodes)
         return nodes
 
     async def raptor_search(self, state: AgentState) -> list[NodeWithScore]:
@@ -100,13 +156,15 @@ class AgentTools:
             return await self.hybrid_search(state)
 
         nodes, depth = await self.raptor_searcher.search(
-            state.current_query, state.document_ids
+            state.current_query,
+            state.document_ids,
+            top_k=self.raptor_pool_for(state),
         )
         state.retrieval_depth = depth
 
         if not nodes:
             return await self.hybrid_search(state)
-        return await self.reranker.rerank(state.current_query, nodes, self.rerank_top_n)
+        return await self._rerank(state, nodes)
 
     async def web_search(self, state: AgentState) -> list[NodeWithScore]:
         nodes, _ = await self.web_searcher.search(state.current_query)
@@ -121,19 +179,17 @@ class AgentTools:
         if route == "conversational":
             return "direct_answer"
         if route == "factual":
-            return "vector_search"
+            return "hybrid_search"
         if route == "web":
             return "web_search"
         if route == "summarization":
             return "global_summary"
-        if route in ("conceptual", "multi_hop", "comparison"):
+        if route == "conceptual":
             # Exactly one tree is wired in per run.
             if self.raptor_searcher:
                 return "raptor_search"
             if self.hierarchical_searcher:
                 return "hierarchical_search"
-            if self.graph_retriever and route in ("multi_hop", "comparison"):
-                return "hybrid_graph_search"
         return "hybrid_search"
 
     @traceable(name="tool_execute", run_type="retriever")

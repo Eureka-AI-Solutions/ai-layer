@@ -43,6 +43,12 @@ class APIClient:
                 return []
             return [Document.model_validate(doc) for doc in data]
 
+    async def get_documents_by_status(self, status: str) -> list[Document]:
+        async with httpx.AsyncClient() as client:
+            response = await client.get(f"{self.base_url}/documents", params={"status": status}, headers=self.headers)
+            response.raise_for_status()
+            return [Document.model_validate(doc) for doc in (response.json() or [])]
+
     async def update_document_status(
         self,
         document_id: str,
@@ -192,16 +198,17 @@ class APIClient:
         self,
         message_id: str,
         citations: list[dict],
+        trace: dict | None = None,
     ) -> bool:
         """Send citations (and the answer trace, when there is one) for the message."""
+        payload: dict = {"message_id": message_id, "citations": citations}
+        if trace is not None:
+            payload["trace"] = trace
         async with httpx.AsyncClient() as client:
             try:
                 response = await client.post(
                     f"{self.base_url}/citations",
-                    json={
-                        "message_id": message_id,
-                        "citations": citations,
-                    },
+                    json=payload,
                     headers=self.headers,
                     timeout=30.0,
                 )

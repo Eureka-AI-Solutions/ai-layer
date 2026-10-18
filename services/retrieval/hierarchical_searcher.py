@@ -101,11 +101,33 @@ class HierarchicalSearcher:
 
         # == Step 4: drill down - search actual chunks ===================
         chunk_ids: list[str] = []
-        for h in section_hits:
+        for h in section_hits[:max_drill_sections]:
             chunk_ids.extend((h.payload or {})["child_chunk_ids"])
 
-        chunk_nodes = await self.searcher.fetch_chunks_by_ids(chunk_ids)
+        chunk_nodes = await self.searcher.fetch_chunks_by_ids(chunk_ids[:max_drill_chunks])
         return chunk_nodes, "chunks"
+
+    @traceable(name="fetch_all_sections", run_type="retriever")
+    async def fetch_all_sections(self, doc_id: str) -> list:
+        points: list = []
+        offset = None
+        while True:
+            page, offset = await self.qdrant.scroll(
+                collection_name=DOC_HIERARCHY_COLLECTION,
+                scroll_filter=Filter(must=[
+                    FieldCondition(key="doc_id", match=MatchValue(value=doc_id)),
+                    FieldCondition(key="type", match=MatchValue(value="section")),
+                ]),
+                with_payload=True,
+                with_vectors=False,
+                offset=offset,
+                limit=100,
+            )
+            points.extend(page)
+            if offset is None:
+                break
+        points.sort(key=lambda p: (p.payload or {}).get("start_char", 0))
+        return points
     
     @traceable(name="fetch_distributed_sections", run_type="retriever")
     async def fetch_distributed_sections(self, doc_id: str, samples_per_zone: int = 12) -> dict[str, list]:
@@ -119,7 +141,7 @@ class HierarchicalSearcher:
             "end":    (third * 2 + 1, total_pages),
         }
 
-        results = {}
+        zone_points = {}
         for zone_name, (zone_start, zone_end) in zones.items():
             all_points = []
             offset = None
@@ -145,12 +167,23 @@ class HierarchicalSearcher:
 
                 offset = next_offset
 
-            if len(all_points) <= samples_per_zone:
+            # scroll order is by uuid, so spacing over it samples random positions
+            all_points.sort(key=lambda p: (p.payload or {}).get("start_char", 0))
+            zone_points[zone_name] = all_points
+
+        # a page-less document lands in one zone, empty zones hand their share on
+        non_empty = sum(1 for pts in zone_points.values() if pts)
+        quota = samples_per_zone * len(zones) // max(non_empty, 1)
+
+        # evenly spaced, not random, so it's reproducible
+        results = {}
+        for zone_name, all_points in zone_points.items():
+            if len(all_points) <= quota:
                 picked = all_points
             else:
-                step = len(all_points) / samples_per_zone
+                step = len(all_points) / quota
                 picked = [all_points[min(int(i * step), len(all_points) - 1)]
-                          for i in range(samples_per_zone)]
+                          for i in range(quota)]
             results[zone_name] = picked
 
         return results

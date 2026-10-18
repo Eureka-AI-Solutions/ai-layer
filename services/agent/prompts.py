@@ -39,12 +39,12 @@ Respond with ONLY the new title or the word {TITLE_UNCHANGED_CONSTANT}."""
 
 ROUTE_PROMPT = """Classify the question by what is needed to answer it.
 
-- conversational: no lookup at all — greetings, thanks, or remarks about the conversation itself.
-- factual: a single passage answers it — a name, date, figure, definition, or one stated fact.
-- conceptual: an explanation assembled from several passages — how or why something works.
+- conversational: no lookup at all - greetings, thanks, or remarks about the conversation itself.
+- factual: a single passage answers it - a name, date, figure, definition, or one stated fact.
+- conceptual: an explanation assembled from several passages - how or why something works.
 - comparison: material on two or more subjects, weighed against each other.
 - multi_hop: two or more separate facts that must be combined before an answer exists.
-- summarization: the document as a whole — its subject, purpose, overall shape, how it develops or concludes.
+- summarization: the document as a whole - its subject, purpose, overall shape, how it develops or concludes.
 - web: information about the world beyond the supplied documents.
 
 Classify by what the answer requires, not by how the question is worded. A question
@@ -53,7 +53,9 @@ within it does not.
 
 Question: {question}
 
-Reply with exactly one word from: conversational, factual, conceptual, comparison, multi_hop, summarization, web"""
+Reply with exactly one word from: conversational, factual, conceptual, comparison, multi_hop, summarization, web.
+If the question is specifically about how a document begins or how it ends, add a second
+word: start or end."""
 
 CRAG_EVAL_PROMPT = """Judge whether the retrieved chunks concern the subject the question asks about.
 
@@ -66,7 +68,7 @@ Retrieved chunks:
 - ambiguous: it is unclear whether they concern that subject.
 - incorrect: they concern a different subject.
 
-Judge subject, not completeness — partial information about the right subject is
+Judge subject, not completeness - partial information about the right subject is
 "correct", and thorough information about a different one is not.
 
 Reply with ONLY one word: correct, ambiguous, or incorrect"""
@@ -85,6 +87,15 @@ Conversation:
 Follow-up: {question}
 
 Standalone question:"""
+
+
+DECOMPOSE_PROMPT = """Split the question into the separate lookups a document search needs to answer it.
+
+Question: {question}
+
+Write 2 or 3 short, self-contained search queries, one per line, in the language of
+the question. Each must stand on its own and name its subject explicitly. If a
+single lookup is enough, write only the question itself."""
 
 
 ABSTAIN_PROMPT = """The user's documents were searched and contain nothing relevant to this question.
@@ -122,8 +133,8 @@ If in doubt, ask for the full text: answering from a summary that merely alludes
 answer produces confident statements the source does not support.
 
 Reply with exactly one word:
-- "sufficient" — the summaries support an accurate answer
-- "need_chunks" — the full text is required"""
+- "sufficient" - the summaries support an accurate answer
+- "need_chunks" - the full text is required"""
 
 SECTION_SUMMARY_PROMPT = """Summarize this section in 3-5 sentences, capturing its key facts, people, events and concepts.
 
@@ -140,8 +151,8 @@ Summary:"""
 # Document type classification
 CLASSIFY_DOC_TYPE_PROMPT = """Based on these section summaries from a document, classify it as one of two types:
 
-- "narrative": fiction, novel, story, memoir — has characters, plot, dialogue, story arc
-- "informational": article, report, documentation, manual, academic paper — has facts, arguments, instructions, analysis
+- "narrative": fiction, novel, story, memoir - has characters, plot, dialogue, story arc
+- "informational": article, report, documentation, manual, academic paper - has facts, arguments, instructions, analysis
 
 Section summaries (sample):
 {summaries_sample}
@@ -192,7 +203,7 @@ Write 4-6 sentences in the language of the passages.
 
 Keep every specific identifier that appears: names, roles, numeric values with
 their units, dates, document and section references. Do not generalize them away
-— "a short acknowledgement window" is useless where "12 minutes" is correct.
+- "a short acknowledgement window" is useless where "12 minutes" is correct.
 
 Do not describe the passages ("these excerpts discuss..."); state what they say.
 Where the passages cover unrelated matters, summarize each rather than forcing a

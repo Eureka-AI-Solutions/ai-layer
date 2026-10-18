@@ -115,15 +115,18 @@ class KnowledgeGraph:
                 doc_id=document_id,
             )
 
-    async def search(self, query_entities: list[str], max_hops: int = 2) -> list[dict]:
+    async def search(
+        self, query_entities: list[str], document_ids: list[str], max_hops: int = 2
+    ) -> list[dict]:
         """graph-aware retrieval: match entities, then traverse N hops. seeds and results stay in the selected documents"""
         async with self.driver.session() as session:
             # Find matching entities (case-insensitive partial match)
             result = await session.run(cast(LiteralString, 
                 """
                 UNWIND $names AS name
-                MATCH (e:Entity)
-                WHERE toLower(e.name) CONTAINS toLower(name)
+                MATCH (e:Entity)-[:MENTIONED_IN]->(d0:Document)
+                WHERE toLower(e.name) CONTAINS toLower(name) AND d0.id IN $doc_ids
+                WITH DISTINCT e
                 CALL {
                     WITH e
                     MATCH path = (e)-[*1..""" + str(max_hops) + """]->(related)
@@ -134,7 +137,8 @@ class KnowledgeGraph:
                     RETURN e AS related, [] AS rels
                 }
                 WITH DISTINCT related, rels
-                OPTIONAL MATCH (related)-[:MENTIONED_IN]->(d:Document)
+                MATCH (related)-[:MENTIONED_IN]->(d:Document)
+                WHERE d.id IN $doc_ids
                 RETURN related.name AS name,
                        related.type AS type,
                        related.description AS description,
@@ -144,6 +148,7 @@ class KnowledgeGraph:
                 LIMIT 20
                 """),
                 names=query_entities,
+                doc_ids=document_ids,
             )
             records = [r.data() async for r in result]
             return records

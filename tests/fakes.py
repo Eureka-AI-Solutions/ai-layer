@@ -85,17 +85,21 @@ class FakeSearcher:
     all_nodes: list[TextNode] = field(default_factory=list)
     calls: list[tuple[str, str]] = field(default_factory=list)
 
-    async def fast_search(self, question: str, document_ids: list[str]):
+    async def fast_search(self, question: str, document_ids: list[str], top_k: int | None = None):
         self.calls.append(("fast_search", question))
         return list(self.nodes)
 
-    async def hybrid_search(self, question: str, document_ids: list[str]):
+    async def hybrid_search(self, question: str, document_ids: list[str], top_k: int | None = None):
         self.calls.append(("hybrid_search", question))
         return list(self.nodes)
 
     async def fetch_all_nodes(self, document_ids: list[str]):
         self.calls.append(("fetch_all_nodes", ",".join(document_ids)))
         return list(self.all_nodes)
+
+    async def fetch_chunks_by_ids(self, chunk_ids: list[str]):
+        self.calls.append(("fetch_chunks_by_ids", ",".join(chunk_ids)))
+        return [NodeWithScore(node=n, score=1.0) for n in self.all_nodes if n.node_id in set(chunk_ids)]
 
 
 class ScriptedTools:
@@ -106,6 +110,10 @@ class ScriptedTools:
 
     def get_strategy_for_route(self, route: str) -> str:
         return self.route_strategy
+
+    def candidates_for(self, strategy: str, state) -> int | None:
+        pooled = strategy in ("vector_search", "hybrid_search", "hybrid_graph_search")
+        return state.settings.candidates if pooled and state.settings else None
 
     async def execute(self, strategy: str, state) -> list[NodeWithScore]:
         self.executed.append(strategy)
@@ -130,8 +138,12 @@ class FakeQdrant:
 
 
 class FakeHierarchicalSearcher:
-    def __init__(self, zones: dict[str, list[FakePoint]] | None = None):
+    def __init__(self, zones: dict[str, list[FakePoint]] | None = None, sections: list[FakePoint] | None = None):
         self.zones = zones or {}
+        self.sections = sections or []
 
     async def fetch_distributed_sections(self, doc_id: str, samples_per_zone: int = 3):
         return self.zones
+
+    async def fetch_all_sections(self, doc_id: str):
+        return list(self.sections)

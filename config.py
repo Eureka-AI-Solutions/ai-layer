@@ -5,6 +5,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 QDRANT_STORE_URL = os.getenv("QDRANT_STORE_URL")
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL") or "qwen/qwen3-embedding-8b"
+EMBEDDING_DIMENSIONS = int(os.getenv("EMBEDDING_DIMENSIONS") or "2560")
 
 RABBITMQ_URL = os.getenv("RABBITMQ_URL", "")
 RABBITMQ_EXCHANGE = os.getenv("RABBITMQ_EXCHANGE", "")
@@ -25,6 +27,18 @@ GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 CEREBRAS_API_KEY = os.getenv("CEREBRAS_API_KEY", "")
 TOGETHER_API_KEY = os.getenv("TOGETHER_API_KEY", "")
 
+# Per-preset overrides; empty means use LLM_PROVIDER and that provider's preset model
+LLM_FAST_MODEL = os.getenv("LLM_FAST_MODEL") or ""
+LLM_FAST_PROVIDER = os.getenv("LLM_FAST_PROVIDER") or ""
+LLM_REASONING_MODEL = os.getenv("LLM_REASONING_MODEL") or ""
+LLM_REASONING_PROVIDER = os.getenv("LLM_REASONING_PROVIDER") or ""
+LLM_GENERATION_MODEL = os.getenv("LLM_GENERATION_MODEL") or ""
+LLM_GENERATION_PROVIDER = os.getenv("LLM_GENERATION_PROVIDER") or ""
+LLM_JUDGE_MODEL = os.getenv("LLM_JUDGE_MODEL") or ""
+LLM_JUDGE_PROVIDER = os.getenv("LLM_JUDGE_PROVIDER") or ""
+LLM_INGEST_TPM = int(os.getenv("LLM_INGEST_TPM") or "200000")
+LLM_GENERATION_CHOICES = [m.strip() for m in (os.getenv("LLM_GENERATION_CHOICES") or "").split(",") if m.strip()]
+
 # LangSmith tracing
 LANGSMITH_TRACING = os.getenv("LANGSMITH_TRACING", "false").lower() == "true"
 LANGSMITH_PROJECT = os.getenv("LANGSMITH_PROJECT", "rag-ai-agent")
@@ -38,14 +52,17 @@ NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "neo4jpassword")
 # cross-encoder reranking: flashrank (cpu, onnx), mxbai (heavier) or off
 RERANKER_BACKEND = os.getenv("RERANKER_BACKEND", "flashrank")
 RERANKER_MODEL = os.getenv("RERANKER_MODEL", "")
-RERANKER_TOP_N = int(os.getenv("RERANKER_TOP_N", "6"))
-VECTOR_CANDIDATES = int(os.getenv("VECTOR_CANDIDATES", "6"))
+RERANKER_TOP_N = int(os.getenv("RERANKER_TOP_N") or "12")
+# must exceed RERANKER_TOP_N or the reranker has nothing to choose from
+VECTOR_CANDIDATES = int(os.getenv("VECTOR_CANDIDATES") or "60")
 # flashrank caches to /tmp by default, which macos clears
 RERANKER_CACHE_DIR = os.getenv(
     "RERANKER_CACHE_DIR", str(Path.home() / ".cache" / "flashrank")
 )
 
 HIERARCHY_MODE = os.getenv("HIERARCHY_MODE", "both")
+# where raptor takes its leaves from: hybrid (bm25 + dense) or dense
+RAPTOR_LEAVES = (os.getenv("RAPTOR_LEAVES") or "hybrid").lower()
 
 EVAL_JUDGE_MODEL = os.getenv("EVAL_JUDGE_MODEL", "")
 EVAL_JUDGE_API_BASE = os.getenv("EVAL_JUDGE_API_BASE", "https://openrouter.ai/api/v1")

@@ -101,16 +101,17 @@ class TestBuild:
         assert collection == "doc_raptor"
         assert len(points) == stats["nodes"]
 
-    async def test_a_failed_summary_costs_one_node_not_the_tree(self):
+    async def test_a_permanently_failing_cluster_costs_one_node_not_the_tree(self, monkeypatch):
+        import asyncio
+
+        async def _instant(_):
+            return None
+        monkeypatch.setattr(asyncio, "sleep", _instant)
         b = _builder()
 
-        class Flaky:
-            def __init__(self):
-                self.n = 0
-
+        class Broken:
             async def acomplete(self, prompt):
-                self.n += 1
-                if self.n == 1:
+                if "paragraph 0 " in prompt:
                     raise RuntimeError("provider blew up")
 
                 class R:
@@ -118,12 +119,15 @@ class TestBuild:
 
                 return R()
 
-        b.fast_llm = Flaky()
+        b.fast_llm = Broken()
         stats = await b.build("doc-1", "runbook.md", _leaves())
-        assert stats["nodes"] > 0, "one failed summary took the whole tree down"
+        assert stats["nodes"] > 0, "one failed cluster took the whole tree down"
 
 
 class TestCollapsedRetrieval:
+    @pytest.fixture(autouse=True)
+    def dense_leaves(self, monkeypatch):
+        monkeypatch.setattr("config.RAPTOR_LEAVES", "dense")
 
     async def test_leaves_and_summaries_compete_in_one_ranking(self):
         searcher = RaptorSearcher.__new__(RaptorSearcher)

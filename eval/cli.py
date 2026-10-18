@@ -231,11 +231,12 @@ async def run(args) -> int:
         for case in cases:
             for attempt in range(args.repeat):
                 label = f"{case.id}" if args.repeat == 1 else f"{case.id} ({attempt + 1}/{args.repeat})"
-                print(f"▸ {label}: {case.question}")
+                print(f"> {label}: {case.question}")
                 outcome = await runner.ask(case.question, doc_id)
                 excerpts = evidence.gather(text, spans, case.evidence_terms, labels=labels)
                 if not excerpts:
-                    print(f"  ⚠ no gold evidence matched for {case.id}: "
+                    # zero excerpts would make every claim unsupported
+                    print(f"  WARNING: no gold evidence matched for {case.id}: "
                           f"check `evidence_terms` in the suite")
                 gold = "\n\n---\n\n".join(e.render() for e in excerpts)
                 judge.sample = attempt
@@ -261,7 +262,7 @@ async def run(args) -> int:
     summary = report.summarise(records, meta)
     report.print_summary(summary)
     if judge.failures:
-        print(f"\n⚠ judge errors ({len(judge.failures)} of {judge.calls} calls, "
+        print(f"\nWARNING: judge errors ({len(judge.failures)} of {judge.calls} calls, "
               f"{judge.retried} retries): {judge.failures[0]}")
     # Judge spend, estimated from characters at ~4 chars/token.
     if judge.prompt_chars:

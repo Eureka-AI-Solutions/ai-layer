@@ -9,12 +9,20 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# Pricing, USD per million tokens (input, output). Estimates; will go stale.
 _DEFAULT_PRICING: dict[str, tuple[float, float]] = {
     "openai/gpt-oss-20b":   (0.10, 0.50),
     "openai/gpt-oss-120b":  (0.15, 0.75),
     # Confirmed against the provider listing: $0.60 in / $3.00 out per million.
     "qwen/qwen3.6-27b":     (0.60, 3.00),
     "qwen/qwen3-embedding-8b": (0.01, 0.0),
+    "anthropic/claude-haiku-5.5":  (0.10, 0.50),
+    "anthropic/claude-sonnet-5.5": (2.00, 10.00),
+    "openai/gpt-5":                (1.25, 10.00),
+    "google/gemini-2.5-flash":     (0.30, 2.50),
+    "qwen/qwen3.6-plus":           (0.33, 1.95),
+    "stepfun/step-3.5-flash":      (0.10, 0.30),
+    "meta-llama/llama-3.1-8b-instruct": (0.05, 0.08),
 }
 
 PRICING_SOURCE = "built-in estimates (verify before publishing)"
@@ -61,6 +69,7 @@ class QueryMeter:
     calls: list[Call] = field(default_factory=list)
     ttft_ms: float = 0.0
     total_ms: float = 0.0
+    split_rerank: bool = False
     context_chars: int = 0
     nodes_retrieved: int = 0
     _started: float = field(default_factory=time.perf_counter)
@@ -133,9 +142,17 @@ class QueryMeter:
         if self.ttft_ms == 0.0:
             self.ttft_ms = (time.perf_counter() - self._started) * 1000
 
-    def finish(self) -> None:
+    def record_rerank(self, ms: float) -> None:
+        if self.split_rerank:
+            self.record_stage("rerank", ms)
+            self.record_stage("retrieve", -ms)
+
+    def finish(self, sink: list | None = None) -> None:
         self.total_ms = (time.perf_counter() - self._started) * 1000
-        self.collect_tokens()
+        if sink is None:
+            self.collect_tokens()
+        else:
+            self.calls.extend(Call(*row) for row in sink)
 
     def collect_tokens(self) -> None:
         """Drain the per-preset token handlers into this meter."""
@@ -170,6 +187,22 @@ def measure_query():
 
 
 @contextmanager
+def request_meter():
+    from services.llm_provider import token_sink
+
+    meter = QueryMeter(split_rerank=True)
+    token = _current.set(meter)
+    try:
+        with token_sink() as sink:
+            try:
+                yield meter
+            finally:
+                meter.finish(sink)
+    finally:
+        _current.reset(token)
+
+
+@contextmanager
 def stage(name: str):
     """Time a named pipeline stage into the ambient meter, if one is active."""
     started = time.perf_counter()
@@ -186,6 +219,12 @@ def record_stage(name: str, ms: float) -> None:
     meter = _current.get()
     if meter is not None:
         meter.record_stage(name, ms)
+
+
+def record_rerank(ms: float) -> None:
+    meter = _current.get()
+    if meter is not None:
+        meter.record_rerank(ms)
 
 
 def note_context(chars: int, nodes: int) -> None:

@@ -52,9 +52,11 @@ async def lifespan(app: FastAPI):
         quiz_handler
     ])
     consumer_task = asyncio.create_task(MessageConsumer(dispatcher).start())
+    resume_task = asyncio.create_task(document_handler.resume_tree_builds())
 
     yield
 
+    resume_task.cancel()
     consumer_task.cancel()
     try:
         await consumer_task

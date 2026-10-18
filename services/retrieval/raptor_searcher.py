@@ -1,6 +1,7 @@
 """collapsed-tree retrieval over a raptor index"""
 from __future__ import annotations
 
+import config as _cfg
 from langsmith import traceable
 from llama_index.core.schema import NodeWithScore, TextNode
 from llama_index.embeddings.openai import OpenAIEmbedding
@@ -10,6 +11,7 @@ from qdrant_client.models import Filter, FieldCondition, MatchAny
 from services.retrieval.searcher import DocumentSearcher
 
 DOC_RAPTOR_COLLECTION = "doc_raptor"
+RRF_K = 60
 
 
 class RaptorSearcher:
@@ -36,14 +38,32 @@ class RaptorSearcher:
 
         # Over-fetch both sides and cut after merging, so the leaf/summary ratio is not fixed in advance.
         summary_hits = await self._summary_hits(q_vector, document_ids, top_k * 2)
-        leaf_nodes = await self.searcher.fast_search(question, document_ids, top_k=top_k * 2)
+        hybrid = _cfg.RAPTOR_LEAVES != "dense"
+        fetch_leaves = self.searcher.hybrid_search if hybrid else self.searcher.fast_search
+        leaf_nodes = await fetch_leaves(question, document_ids, top_k=top_k * 2)
 
         if not summary_hits and not leaf_nodes:
             return [], ""
 
-        merged = [*(self._to_node(h, summary_penalty) for h in summary_hits), *leaf_nodes]
+        summary_nodes = [self._to_node(h, summary_penalty) for h in summary_hits]
+        if hybrid:
+            return self._fuse(summary_nodes, leaf_nodes)[:top_k], "collapsed"
+
+        merged = [*summary_nodes, *leaf_nodes]
         merged.sort(key=lambda n: n.score or 0.0, reverse=True)
         return merged[:top_k], "collapsed"
+
+    @staticmethod
+    def _fuse(summaries: list[NodeWithScore], leaves: list[NodeWithScore]) -> list[NodeWithScore]:
+        """rrf, leaf and summary scores aren't comparable"""
+        fused: dict[str, float] = {}
+        by_id: dict[str, NodeWithScore] = {}
+        for ranked in (summaries, leaves):
+            for rank, n in enumerate(ranked, start=1):
+                fused[n.node.node_id] = fused.get(n.node.node_id, 0.0) + 1.0 / (RRF_K + rank)
+                by_id.setdefault(n.node.node_id, n)
+        order = sorted(fused, key=fused.__getitem__, reverse=True)
+        return [NodeWithScore(node=by_id[i].node, score=fused[i]) for i in order]
 
     async def _summary_hits(self, q_vector, document_ids: list[str], limit: int):
         try:

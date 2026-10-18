@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from llama_index.core.schema import NodeWithScore
 
 from models.events.message import ChatHistoryMessage
+from services.agent.answer_controls import EffectiveSettings
 
 
 @dataclass
@@ -20,6 +21,17 @@ class AgentState:
     # The follow-up resolved against `history`; retrieval searches this.
     standalone_question: str = ""
 
+    # Per request: the executor is shared by every concurrent chat.
+    message_id: str | None = None
+    session_id: str | None = None
+
+    # None means "as configured" (eval harness, older callers).
+    settings: EffectiveSettings | None = None
+
+    retrieval_focus: str = "auto"
+    steps: list[dict] = field(default_factory=list)
+    abstained: bool = False
+
     # socratic changes only the final generation prompt
     socratic: bool = False
 
@@ -30,6 +42,7 @@ class AgentState:
     force_strategy: str = ""
     strategy_pinned_by: str = ""  # "" | "eval" | "user"
     route: str = ""
+    position: str = ""  # "start" | "end" when the question targets a document's edges
     strategy: str = ""  # current retrieval strategy being tried
 
     # Retrieved context
@@ -47,6 +60,9 @@ class AgentState:
     max_iterations: int = 5
     strategies_tried: list[str] = field(default_factory=list)
     reformulated_queries: list[str] = field(default_factory=list)
+    sub_queries: list[str] = field(default_factory=list)
+    coverage: list[dict] = field(default_factory=list)
+    batch: list[dict] = field(default_factory=list)
 
     # Tree level that answered: "summary" | "chunks" (structural), "collapsed" (RAPTOR), "" otherwise.
     retrieval_depth: str = ""

@@ -42,8 +42,8 @@ class PipelineRunner:
         embed = OpenAIEmbedding(
             api_base="https://openrouter.ai/api/v1",
             api_key=config.OPEN_ROUTER_API_KEY,
-            model_name="qwen/qwen3-embedding-8b",
-            dimensions=2560,
+            model_name=config.EMBEDDING_MODEL,
+            dimensions=config.EMBEDDING_DIMENSIONS,
         )
         Settings.embed_model = embed
         Settings.llm = get_llm("fast")
@@ -78,8 +78,6 @@ class PipelineRunner:
 
     async def ask(self, question: str, doc_id: str) -> RunOutcome:
         # Suppress SSE step callbacks: there is no Go API session behind this
-        self.agent._msg_id = None
-        self.agent._sess_id = None
 
         state = AgentState(question=question, document_ids=[doc_id], history=[],
                            force_strategy=self.force_strategy,

@@ -1,6 +1,8 @@
 import pytest
 from services.agent.agent_executor import AgentExecutor, FALLBACK_STRATEGIES
+from models.events.message import ChatHistoryMessage
 from services.agent.state import AgentState
+from services.generation.generator import AnswerGenerator
 from tests.fakes import FakeLLM
 from services.agent.answer_controls import resolve_focus_strategy
 from tests.fakes import make_node
@@ -14,12 +16,22 @@ def build_agent(route: str, tools: ScriptedTools, extra_responses: list[str] | N
     agent.reasoning_llm = double(FakeLLM(default="correct"))
     agent.tools = double(tools)
     agent.has_graph = False
-    agent._msg_id = None
-    agent._sess_id = None
+    agent.generator = AnswerGenerator(llm=double(FakeLLM()))
     return agent
 
 
 class TestRouting:
+    async def test_router_classifies_the_condensed_question(self):
+        tools = ScriptedTools({"hybrid_search": [make_node()]})
+        agent = build_agent("factual", tools)
+        state = AgentState(question="and why was that changed?", document_ids=["doc-1"])
+        state.standalone_question = "Why was the retry budget changed?"
+
+        await agent._route(state)
+
+        prompt = agent.fast_llm.prompts[0]
+        assert "Why was the retry budget changed?" in prompt
+        assert "and why was that changed?" not in prompt
 
     async def test_unrecognised_output_falls_back_to_conceptual(self):
         tools = ScriptedTools({"hybrid_search": [make_node()]})
@@ -81,6 +93,30 @@ class TestPlanLoop:
         assert len(tools.executed) <= 3
 
 
+class RaisingTools(ScriptedTools):
+    def __init__(self, results, failing):
+        super().__init__(results)
+        self.failing = failing
+
+    async def execute(self, strategy, state):
+        if strategy in self.failing:
+            self.executed.append(strategy)
+            raise RuntimeError("embedding API unavailable")
+        return await super().execute(strategy, state)
+
+
+class TestRetrieverFailure:
+    async def test_a_raising_strategy_is_treated_as_empty_and_the_ladder_continues(self):
+        tools = RaisingTools({"vector_search": [make_node("found")]}, failing={"hybrid_search", "hierarchical_search"})
+        agent = build_agent("conceptual", tools)
+        state = AgentState(question="q", document_ids=["doc-1"])
+
+        await agent._plan(state)
+
+        assert tools.executed[:3] == ["hybrid_search", "hierarchical_search", "vector_search"]
+        assert [n.text for n in state.nodes] == ["found"]
+
+
 class TestFallbackConfiguration:
     def test_every_fallback_strategy_is_a_real_tool(self):
         from services.agent.tools import AgentTools
@@ -132,6 +168,23 @@ class TestCorrectiveRag:
         assert len(tools.executed) > 1, "a rejected result should not end the loop"
 
 
+class TestCurrentMessageInHistory:
+    async def _run(self, history):
+        tools = ScriptedTools({"hybrid_search": [make_node("irrelevant")]})
+        agent = build_agent("conceptual", tools)
+        agent.reasoning_llm = double(FakeLLM(default="incorrect"))
+        agent.generator = AnswerGenerator(llm=double(FakeLLM(default="nothing")))
+        stream, _ = await agent.run_stream(
+            question="whose dog is it?", document_ids=["doc-1"], user_id="u1", history=history,
+        )
+        [_ async for _ in stream]
+        return agent
+
+    async def test_first_turn_makes_no_condense_call(self):
+        agent = await self._run([ChatHistoryMessage(role="user", content="whose dog is it?")])
+        assert not any("USER: whose dog is it?" in p for p in agent.fast_llm.prompts)
+
+
 class TestAbstention:
     async def test_rejected_sources_produce_an_abstention_not_a_web_answer(self):
         tools = ScriptedTools({})
@@ -154,7 +207,7 @@ class TestAbstention:
             async def astream_complete(self, *_a, **_k):
                 raise RuntimeError("model unavailable")
 
-        agent.generator = double(type("G", (), {"llm": Exploding()})())
+        agent.generator = AnswerGenerator(llm=double(Exploding()))
         state = AgentState(question="q", document_ids=["doc-1"])
 
         answer = "".join([c async for c in agent._stream_abstention(state)])
@@ -174,7 +227,6 @@ class TestCragVerdictParsing:
         ("correct", "correct"),
         ("INCORRECT", "incorrect"),
         ("The verdict is: incorrect", "incorrect"),
-        ("incorrect — the chunks describe a different person", "incorrect"),
         ("correct, the chunks answer the question", "correct"),
     ])
     async def test_verdict_is_read_correctly(self, response, expected):

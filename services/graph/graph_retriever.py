@@ -25,7 +25,7 @@ class GraphRetriever:
         self.kg = knowledge_graph
         self.llm = get_llm("fast")
 
-    async def retrieve(self, question: str) -> list[NodeWithScore]:
+    async def retrieve(self, question: str, document_ids: list[str]) -> list[NodeWithScore]:
         """
         1. Extract entities from the question
         2. Search the knowledge graph, restricted to the selected documents
@@ -37,7 +37,7 @@ class GraphRetriever:
             return []
 
         # Search graph
-        results = await self.kg.search(entities, max_hops=2)
+        results = await self.kg.search(entities, document_ids, max_hops=2)
         if not results:
             return []
 

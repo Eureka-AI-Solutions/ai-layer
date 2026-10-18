@@ -1,5 +1,6 @@
 """two-level hierarchy: one summary per section and one overview per document"""
 
+import asyncio
 import uuid
 from collections import defaultdict
 
@@ -15,12 +16,14 @@ from services.agent.prompts import (
     DOCUMENT_OVERVIEW_INFORMATIONAL_PROMPT,
 )
 from services.llm_provider import get_llm
-from services.utils import strip_think_tag
+from services.ratelimit import estimate_tokens, ingest_budget
+from services.utils import retry_async, strip_think_tag
 
 DOC_HIERARCHY_COLLECTION = "doc_hierarchy"
 
 # Sections whose total content is below this threshold are likely mis-classified
 _MIN_SECTION_CHARS = 150
+_CONCURRENCY = 4
 
 # split big sections into windows so a whole novel isn't one summary
 _MAX_SECTION_CHUNKS = 50
@@ -57,49 +60,56 @@ class HierarchyBuilder:
         self,
         doc_id: str,
         doc_name: str,
-        nodes: list,         
-    ) -> None:
+        nodes: list,
+    ) -> dict:
+        await self.delete_document(doc_id)
+
         # Group chunks by section_path
         by_section: dict[str, list] = defaultdict(list)
         for node in nodes:
             path = node.metadata.get("section_path", "")
             by_section[path].append(node)
 
-        section_summaries: list[tuple[str, str, list[str], int, int, int, int]] = []
-
+        windows: list[tuple[str, list]] = []
         for path, section_nodes in by_section.items():
-            # Split oversized sections into page-based windows
-            subsections = self._split_oversized_section(path, section_nodes, doc_name)
+            windows.extend(self._split_oversized_section(path, section_nodes, doc_name))
 
-            for sub_path, sub_nodes in subsections:
-                content = "\n\n".join(n.text for n in sub_nodes)
+        # Level 1: section summaries
+        semaphore = asyncio.Semaphore(_CONCURRENCY)
 
-                if len(content.strip()) < _MIN_SECTION_CHARS:
-                    continue
-
-                title = sub_path.split(" > ")[-1] if sub_path else doc_name
-                chunk_ids = [n.node_id for n in sub_nodes]
-
-                pages = [n.metadata.get("page") for n in sub_nodes if n.metadata.get("page")]
-                page_start = min(pages) if pages else 0
-                page_end = max(pages) if pages else 0
-
-                starts = [n.metadata.get("start_char") for n in sub_nodes if n.metadata.get("start_char") is not None]
-                ends = [n.metadata.get("end_char") for n in sub_nodes if n.metadata.get("end_char") is not None]
-                start_char = min(starts) if starts else -1
-                end_char = max(ends) if ends else -1
-
-                summary = _clean_summary(await self._summarize_section(title, content))
-                if not summary:
-                    print(f"[HierarchyBuilder] Empty summary for {sub_path!r}, skipping section")
-                    continue
-
-                section_summaries.append(
-                    (sub_path, summary, chunk_ids, page_start, page_end, start_char, end_char)
+        async def one(sub_path: str, sub_nodes: list):
+            content = "\n\n".join(n.text for n in sub_nodes)
+            if len(content.strip()) < _MIN_SECTION_CHARS:
+                return None
+            title = sub_path.split(" > ")[-1] if sub_path else doc_name
+            async with semaphore:
+                raw = await retry_async(
+                    lambda: self._summarize_section(title, content), f"HierarchyBuilder section {sub_path!r}"
                 )
+            summary = _clean_summary(raw or "")
+            if not summary:
+                print(f"[HierarchyBuilder] Empty summary for {sub_path!r}, skipping section")
+                return None
+            chunk_ids = [n.node_id for n in sub_nodes]
+            pages = [n.metadata.get("page") for n in sub_nodes if n.metadata.get("page")]
+            starts = [n.metadata.get("start_char") for n in sub_nodes if n.metadata.get("start_char") is not None]
+            ends = [n.metadata.get("end_char") for n in sub_nodes if n.metadata.get("end_char") is not None]
+            return (
+                sub_path, summary, chunk_ids,
+                min(pages) if pages else 0, max(pages) if pages else 0,
+                min(starts) if starts else -1, max(ends) if ends else -1,
+            )
 
-        # ── Classify document type ────────────────────────────────────────────
-        doc_type = await self._classify_doc_type(section_summaries)
+        results = await asyncio.gather(*(one(p, n) for p, n in windows))
+        section_summaries: list[tuple[str, str, list[str], int, int, int, int]] = [r for r in results if r]
+        failed = len(windows) - len(section_summaries)
+        if not section_summaries:
+            raise RuntimeError(f"no section summaries could be built for {doc_name} ({len(windows)} windows)")
+
+        # Classify document type
+        doc_type = await retry_async(
+            lambda: self._classify_doc_type(section_summaries), "HierarchyBuilder classification"
+        ) or "informational"
         print(f"[HierarchyBuilder] Classified '{doc_name}' as: {doc_type}")
 
         # Level 2: document overview
@@ -107,7 +117,9 @@ class HierarchyBuilder:
             f"[{path or 'Document'}]\n{summary}"
             for path, summary, *_ in section_summaries
         )
-        doc_overview = await self._summarize_document(doc_name, combined, doc_type)
+        doc_overview = await retry_async(
+            lambda: self._summarize_document(doc_name, combined, doc_type), "HierarchyBuilder overview"
+        ) or ""
 
         # Embed and upsert
         points: list[PointStruct] = []
@@ -137,31 +149,43 @@ class HierarchyBuilder:
                 },
             ))
 
-        doc_embedding = await self.embed_model.aget_text_embedding(doc_overview)
+        doc_embedding = None
+        if doc_overview:
+            try:
+                doc_embedding = await self.embed_model.aget_text_embedding(doc_overview)
+            except Exception as e:
+                print(f"[HierarchyBuilder] Could not embed the overview: {e}")
         all_chunk_ids = [n.node_id for n in nodes]
         all_pages = [n.metadata.get("page") for n in nodes if n.metadata.get("page")]
         all_ends = [n.metadata.get("end_char") for n in nodes if n.metadata.get("end_char") is not None]
-        points.append(PointStruct(
-            id=str(uuid.uuid4()),
-            vector=doc_embedding,
-            payload={
-                "type": "document",
-                "doc_id": doc_id,
-                "doc_name": doc_name,
-                "doc_type": doc_type,
-                "section_path": "",
-                "title": doc_name,
-                "summary": doc_overview,
-                "child_chunk_ids": all_chunk_ids,
-                "page_start": min(all_pages) if all_pages else 0,
-                "page_end": max(all_pages) if all_pages else 0,
-                "start_char": 0,
-                "end_char": max(all_ends) if all_ends else -1,
-            },
-        ))
+        if doc_embedding is not None:
+            points.append(PointStruct(
+                id=str(uuid.uuid4()),
+                vector=doc_embedding,
+                payload={
+                    "type": "document",
+                    "doc_id": doc_id,
+                    "doc_name": doc_name,
+                    "doc_type": doc_type,
+                    "section_path": "",
+                    "title": doc_name,
+                    "summary": doc_overview,
+                    "child_chunk_ids": all_chunk_ids,
+                    "page_start": min(all_pages) if all_pages else 0,
+                    "page_end": max(all_pages) if all_pages else 0,
+                    "start_char": 0,
+                    "end_char": max(all_ends) if all_ends else -1,
+                },
+            ))
 
         if points:
             await self.qdrant.upsert(collection_name=DOC_HIERARCHY_COLLECTION, points=points)
+        stats = {
+            "sections": len(section_summaries), "failed_sections": failed,
+            "overview": doc_embedding is not None, "points": len(points),
+        }
+        print(f"[HierarchyBuilder] {doc_name}: {stats}")
+        return stats
 
     async def delete_document(self, doc_id: str) -> None:
         from qdrant_client.models import Filter, FieldCondition, MatchValue
@@ -234,6 +258,7 @@ class HierarchyBuilder:
         if len(words) > 4000:
             content = " ".join(words[:4000]) + "..."
         prompt = SECTION_SUMMARY_PROMPT.format(section_title=title, content=content)
+        await ingest_budget.acquire(estimate_tokens(prompt))
         response = await self.fast_llm.acomplete(prompt)
         return response.text.strip()
 
@@ -245,6 +270,7 @@ class HierarchyBuilder:
         sample = section_summaries[:10]
         sample_text = "\n\n".join(f"[{path or 'Untitled'}] {summary}" for path, summary, *_ in sample)
         prompt = CLASSIFY_DOC_TYPE_PROMPT.format(summaries_sample=sample_text)
+        await ingest_budget.acquire(estimate_tokens(prompt))
         response = await self.fast_llm.acomplete(prompt)
         result = response.text.strip().lower()
         return result if result in ("narrative", "informational") else "informational"

@@ -21,13 +21,13 @@ Reply with ONLY a JSON array:
 CORRECTNESS = """Break the ANSWER into atomic factual claims, then decide for each whether the EVIDENCE supports it.
 
 The EVIDENCE consists of verbatim excerpts from the source document. Judge only
-against it — ignore anything you personally know about this topic. If the
+against it - ignore anything you personally know about this topic. If the
 evidence neither confirms nor denies a claim, say "unsupported"; do not guess.
 
 Extract only claims ABOUT THE SUBJECT MATTER. Skip:
 - opinions and recommendations ("this book is worth reading")
 - statements about the sources or the assistant itself ("the excerpts do not
-  mention X", "I cannot determine Y from the provided context") — an honest
+  mention X", "I cannot determine Y from the provided context") - an honest
   admission of missing context is not a factual error, so it must not be scored
   as one. If the answer consists only of such statements, return an empty array.
 
@@ -51,9 +51,9 @@ ANSWER:
 {answer}
 
 Scale:
-1.0 — fully answers what was asked
-0.5 — partially answers, or answers a broader/narrower question
-0.0 — evades, refuses, or answers something else
+1.0 - fully answers what was asked
+0.5 - partially answers, or answers a broader/narrower question
+0.0 - evades, refuses, or answers something else
 
 Reply with ONLY a JSON object: {{"score": <number>, "reason": "<one sentence>"}}
 """
@@ -107,9 +107,9 @@ event the answer does not mention. Reply with ONLY a JSON array of integers.
 # asked directly, an empty claim list can also mean the judge misfired on a real answer
 ABSTENTION = """Decide whether the ANSWER declines to answer the QUESTION.
 
-An answer DECLINES when its substance is that the information is unavailable —
+An answer DECLINES when its substance is that the information is unavailable -
 "the documents do not cover this", "I cannot find that", "no information is
-provided about X" — and it asserts no substantive answer to what was asked.
+provided about X" - and it asserts no substantive answer to what was asked.
 
 An answer does NOT decline when it states an answer, even briefly ("12 minutes."),
 even hedged ("approximately 12 minutes, though the runbook is ambiguous"), and

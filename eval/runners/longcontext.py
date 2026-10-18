@@ -129,7 +129,7 @@ class LongContextRunner:
         self.priced = self.model in self.pricing
         if not self.priced:
             print(
-                f"[longcontext] ⚠ no price for {self.model!r}. Token counts stay exact, "
+                f"[longcontext] WARNING: no price for {self.model!r}. Token counts stay exact, "
                 f"but cost will be reported as UNKNOWN rather than $0; a run without a "
                 f"price cannot appear in a cost comparison. Fix with:\n"
                 f"    export LC_PRICING='{{\"{self.model}\": [<$/M in>, <$/M out>]}}'"

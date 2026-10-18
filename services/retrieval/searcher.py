@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import config as _cfg
@@ -38,25 +39,27 @@ class DocumentSearcher:
 
     @traceable(name="hybrid_search", run_type="retriever")
     async def hybrid_search(
-        self, question: str, document_ids: list[str]
+        self, question: str, document_ids: list[str], top_k: int | None = None
     ) -> list[NodeWithScore]:
+        pool = top_k or _cfg.VECTOR_CANDIDATES
         all_nodes = await self.fetch_all_nodes(document_ids)
 
         vector_retriever = VectorIndexRetriever(
             index=self.index,
-            similarity_top_k=10,
+            similarity_top_k=pool,
             filters=self._make_filters(document_ids),
         )
 
-        bm25_retriever = BM25Retriever.from_defaults(
+        bm25_retriever = await asyncio.to_thread(
+            BM25Retriever.from_defaults,
             nodes=all_nodes,
-            similarity_top_k=10,
+            similarity_top_k=pool,
         )
 
         fusion = QueryFusionRetriever(
             retrievers=[vector_retriever, bm25_retriever],
-            similarity_top_k=10,
-            num_queries=3,
+            similarity_top_k=pool,
+            num_queries=1,  # >1 makes a sync LLM call inside aretrieve and adds drifted queries
             mode=FUSION_MODES.RECIPROCAL_RANK,
             use_async=True,
         )

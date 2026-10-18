@@ -2,6 +2,7 @@
 RabbitMQ consumer for processing chat messages.
 """
 import json
+import traceback
 
 import aio_pika
 from aio_pika import ExchangeType
@@ -35,6 +36,7 @@ class MessageConsumer:
     async def start(self):
         self.connection = await aio_pika.connect_robust(config.RABBITMQ_URL)
         self.channel = await self.connection.channel()
+        await self.channel.set_qos(prefetch_count=4)
         exchange = await self.channel.declare_exchange(
             RABBITMQ_EXCHANGE,
             ExchangeType.TOPIC,
@@ -48,18 +50,26 @@ class MessageConsumer:
         await self.queue.consume(self.__handle_message)
 
     async def __handle_message(self, message: AbstractIncomingMessage):
-        async with message.process():
+        try:
             decoded_msg = json.loads(message.body.decode("utf-8"))
             event_type = decoded_msg.get("event_type")
-            print("received message", decoded_msg.get("id"))
-
             model = EVENT_MODEL_MAP.get(event_type)
-            if not model:
-                print("unknown event type", event_type)
-                return
+            event = model(**decoded_msg) if model else None
+        except Exception as e:
+            print(f"dropping undecodable message: {e!r}")
+            await message.reject(requeue=False)
+            return
 
-            event = model(**decoded_msg)
+        await message.ack()
+        print("received message", decoded_msg.get("id"))
+        if event is None:
+            print("unknown event type", event_type)
+            return
+        try:
             await self.dispatcher.dispatch(event)
+        except Exception as e:
+            print(f"handler failed for message {decoded_msg.get('id')}: {e!r}")
+            traceback.print_exc()
 
     async def stop(self):
         if self.connection:

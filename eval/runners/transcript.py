@@ -79,7 +79,7 @@ class TranscriptRunner:
     async def aclose(self) -> None:
         if self._missing:
             print(
-                f"\n⚠ {self.path.name}: {len(self._missing)} question(s) had no "
+                f"\nWARNING: {self.path.name}: {len(self._missing)} question(s) had no "
                 f"transcript entry and were scored as errors."
             )
 
