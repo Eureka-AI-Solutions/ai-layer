@@ -14,6 +14,7 @@ from services.ingestion.hierarchy_builder import _clean_summary
 from services.agent.prompts import RAPTOR_CLUSTER_SUMMARY_PROMPT
 from services.llm_provider import get_llm
 from services.retrieval.raptor_searcher import DOC_RAPTOR_COLLECTION
+import config
 from services.ratelimit import estimate_tokens, ingest_budget
 from services.utils import retry_async, strip_think_tag
 
@@ -27,7 +28,7 @@ class RaptorBuilder:
     def __init__(self, qdrant_client: AsyncQdrantClient, embed_model: OpenAIEmbedding):
         self.qdrant = qdrant_client
         self.embed_model = embed_model
-        self.fast_llm = get_llm("fast")
+        self.fast_llm = get_llm("ingest")
 
     @traceable(name="build_raptor", run_type="chain")
     async def build(self, doc_id: str, doc_name: str, nodes: list) -> dict:
@@ -120,7 +121,7 @@ class RaptorBuilder:
 
     async def _summarise_clusters(self, clusters: list[list[int]], texts: list[str],
                                   level: int) -> list[str]:
-        semaphore = asyncio.Semaphore(CONCURRENCY)
+        semaphore = asyncio.Semaphore(config.LLM_INGEST_CONCURRENCY)
 
         async def summarise(parts: list[str]) -> str:
             async with semaphore:

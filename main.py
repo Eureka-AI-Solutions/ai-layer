@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 import config
+from services import pricing
 
 # LangSmith tracing
 if config.LANGSMITH_TRACING and config.LANGSMITH_API_KEY:
@@ -26,6 +27,13 @@ from handlers.dispatcher import EventDispatcher
 from handlers.document_handler import DocumentHandler
 from handlers.quiz_handler import QuizHandler
 from consumer import MessageConsumer
+
+
+async def refresh_prices_forever() -> None:
+    """Keep OpenRouter prices fresh; a failed fetch leaves the static table in use."""
+    while True:
+        await asyncio.to_thread(pricing.refresh_live)
+        await asyncio.sleep(pricing.LIVE_TTL_SECONDS)
 
 
 @asynccontextmanager
@@ -53,9 +61,12 @@ async def lifespan(app: FastAPI):
     ])
     consumer_task = asyncio.create_task(MessageConsumer(dispatcher).start())
     resume_task = asyncio.create_task(document_handler.resume_tree_builds())
+    pricing_task = asyncio.create_task(refresh_prices_forever())
 
     yield
 
+    # Shutdown
+    pricing_task.cancel()
     resume_task.cancel()
     consumer_task.cancel()
     try:

@@ -46,9 +46,10 @@ async def run_batch(agent, state: AgentState, questions: list[str]) -> tuple[Asy
     async def one(question: str):
         nonlocal done
         sub = _sub_state(state, question)
-        started = time.perf_counter()
         async with semaphore:
+            started = time.perf_counter()
             await agent._plan(sub)
+            gen_started = time.perf_counter()
             if sub.strategy == "direct_answer" or not sub.nodes:
                 sub.abstained = sub.strategy != "direct_answer"
                 sub.nodes = []
@@ -64,16 +65,18 @@ async def run_batch(agent, state: AgentState, questions: list[str]) -> tuple[Asy
                     temperature=state.settings.temperature if state.settings else None,
                     top_n=agent._top_n(sub), llm=agent._generation_llm(state),
                 )])
+            instrumentation.record_stage("generate", (time.perf_counter() - gen_started) * 1000)
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
         done += 1
         await agent._emit_step(state, f"Answered {done} of {len(questions)}")
-        return sub, text, cits, int((time.perf_counter() - started) * 1000)
+        return sub, text, cits, elapsed_ms
 
     tasks = [asyncio.create_task(one(q)) for q in questions]
     results = await asyncio.gather(*tasks)
 
     meter = instrumentation.current()
     if meter is not None:
-        meter.stages = {"questions": (time.perf_counter() - batch_started) * 1000}
+        meter.record_stage("questions", (time.perf_counter() - batch_started) * 1000)
 
     blocks: list[str] = []
     for i, (question, (sub, text, cits, ms)) in enumerate(zip(questions, results), 1):

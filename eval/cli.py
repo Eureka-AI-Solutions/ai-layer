@@ -266,8 +266,8 @@ async def run(args) -> int:
               f"{judge.retried} retries): {judge.failures[0]}")
     # Judge spend, estimated from characters at ~4 chars/token.
     if judge.prompt_chars:
-        from services.instrumentation import PRICING
-        rate = PRICING.get(contract.model)
+        from services import pricing
+        rate = pricing.rate_for(contract.model, "open_router")[0]
         tin, tout = judge.prompt_chars / 4, judge.reply_chars / 4
         cost = f"${(tin * rate[0] + tout * rate[1]) / 1e6:.4f}" if rate else "unpriced"
         print(f"\njudge spend  ~{tin/1000:.0f}k in / {tout/1000:.0f}k out tokens "

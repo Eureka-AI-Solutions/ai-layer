@@ -11,8 +11,12 @@ from llama_index.core.schema import NodeWithScore
 
 from services.utils import dominant_script
 
+import config as _cfg
+
 # Passage prefix the cross-encoder reads; models truncate to their own limit anyway.
 MAX_PASSAGE_CHARS = 3_000
+# One gate for every Reranker in the process: scoring threads beyond this wait.
+_scoring_gate = threading.BoundedSemaphore(max(1, _cfg.RERANKER_CONCURRENCY))
 
 DEFAULT_MODELS = {
     "flashrank": "ms-marco-MiniLM-L-12-v2",
@@ -98,6 +102,14 @@ class Reranker:
                 self._impl = None
 
     def _score(self, query: str, texts: list[str]) -> list[float]:
+        # scored in slices, memory grows with batch size
+        size = max(1, _cfg.RERANKER_BATCH)
+        scores: list[float] = []
+        for start in range(0, len(texts), size):
+            scores.extend(self._score_batch(query, texts[start:start + size]))
+        return scores
+
+    def _score_batch(self, query: str, texts: list[str]) -> list[float]:
         if self.backend == "flashrank":
             from flashrank import RerankRequest
 
@@ -118,7 +130,8 @@ class Reranker:
 
         texts = [(n.text or "")[:MAX_PASSAGE_CHARS] for n in nodes]
         try:
-            scores = self._score(query, texts)
+            with _scoring_gate:
+                scores = self._score(query, texts)
         except Exception as e:
             print(f"[Reranker] scoring failed ({type(e).__name__}: {e}); keeping retrieval order")
             return nodes[:top_n] if top_n else nodes

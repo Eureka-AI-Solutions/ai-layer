@@ -13,7 +13,7 @@ from tests.fakes import ScriptedTools, double
 def build_agent(route: str, tools: ScriptedTools, extra_responses: list[str] | None = None):
     agent = AgentExecutor.__new__(AgentExecutor)
     agent.fast_llm = double(FakeLLM(responses=[route, *(extra_responses or [])], default="reformulated query"))
-    agent.reasoning_llm = double(FakeLLM(default="correct"))
+    agent.grader_llm = double(FakeLLM(default="correct"))
     agent.tools = double(tools)
     agent.has_graph = False
     agent.generator = AnswerGenerator(llm=double(FakeLLM()))
@@ -133,7 +133,7 @@ class TestFallbackConfiguration:
 class TestCorrectiveRag:
     def build(self, route: str, tools: ScriptedTools, verdict: str):
         agent = build_agent(route, tools)
-        agent.reasoning_llm = double(FakeLLM(default=verdict))
+        agent.grader_llm = double(FakeLLM(default=verdict))
         return agent
 
     async def test_irrelevant_context_is_discarded(self):
@@ -172,7 +172,7 @@ class TestCurrentMessageInHistory:
     async def _run(self, history):
         tools = ScriptedTools({"hybrid_search": [make_node("irrelevant")]})
         agent = build_agent("conceptual", tools)
-        agent.reasoning_llm = double(FakeLLM(default="incorrect"))
+        agent.grader_llm = double(FakeLLM(default="incorrect"))
         agent.generator = AnswerGenerator(llm=double(FakeLLM(default="nothing")))
         stream, _ = await agent.run_stream(
             question="whose dog is it?", document_ids=["doc-1"], user_id="u1", history=history,
@@ -189,7 +189,7 @@ class TestAbstention:
     async def test_rejected_sources_produce_an_abstention_not_a_web_answer(self):
         tools = ScriptedTools({})
         agent = build_agent("conceptual", tools)
-        agent.reasoning_llm = double(FakeLLM(default="incorrect"))
+        agent.grader_llm = double(FakeLLM(default="incorrect"))
         agent.generator = double(FakeLLM(responses=["The documents do not mention this."]))
         agent.generator.llm = FakeLLM(responses=["The documents do not mention this."])
 
@@ -217,7 +217,7 @@ class TestAbstention:
 class TestCragVerdictParsing:
     async def grade(self, response: str) -> str:
         agent = build_agent("conceptual", ScriptedTools({}))
-        agent.reasoning_llm = double(FakeLLM(default=response))
+        agent.grader_llm = double(FakeLLM(default=response))
         state = AgentState(question="q", document_ids=["doc-1"])
         state.nodes = [make_node("some context")]
         await agent._crag_evaluate(state)
@@ -234,3 +234,20 @@ class TestCragVerdictParsing:
 
     async def test_unparseable_response_defaults_to_ambiguous(self):
         assert await self.grade("I am not sure about this one") == "ambiguous"
+
+
+class TestGraderRendering:
+    def _nodes(self, n, size=3600, needle_at=None, needle="Tibby warned Harry Potter"):
+        from llama_index.core.schema import NodeWithScore, TextNode
+        out = []
+        for i in range(n):
+            body = (f"chunk {i} filler. " * (size // 16))[:size]
+            if needle_at is not None and i == needle_at:
+                body = body[:1800] + " " + needle + " " + body[1800:]
+            out.append(NodeWithScore(node=TextNode(text=body), score=1.0))
+        return out
+
+    def test_the_answering_line_deep_in_a_late_chunk_is_visible(self):
+        text = AgentExecutor._crag_chunks(self._nodes(12, needle_at=10), "Which house-elf warns Harry not to return?")
+        assert "Tibby warned Harry Potter" in text
+        assert text.index("[Chunk 11]") < text.index("Tibby warned")

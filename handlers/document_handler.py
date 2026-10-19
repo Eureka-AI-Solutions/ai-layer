@@ -39,7 +39,9 @@ class DocumentHandler(BaseHandler):
         # Strong refs to detached tasks so the event loop can't GC them mid-flight.
         self._background_tasks: set[asyncio.Task] = set()
         self._document_converter = None
-        self.document_splitter = SentenceSplitter(chunk_size=1024, chunk_overlap=100)
+        self.document_splitter = SentenceSplitter(
+            chunk_size=config.CHUNK_SIZE, chunk_overlap=config.CHUNK_OVERLAP
+        )
         self.markdown_structure_parser = MarkdownStructureParser()
 
         self.embed_model = OpenAIEmbedding(

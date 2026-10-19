@@ -23,6 +23,18 @@ from services.web.web_searcher import WebSearcher
 PER_DOCUMENT_ROUTES = ("comparison", "multi_hop", "summarization")
 
 
+def keep_dense_top(ranked: list[NodeWithScore], candidates: list[NodeWithScore], top_n: int) -> list[NodeWithScore]:
+    """reranked top-n plus any dense top-n hit the reranker dropped"""
+    kept = {n.node.node_id for n in ranked}
+    extra = [n for n in candidates if n.node.node_id not in kept and (n.node.metadata.get("dense_rank") or 10**9) <= top_n]
+    extra.sort(key=lambda n: n.node.metadata["dense_rank"])
+    for n in extra:
+        n.node.metadata["selection"] = "dense"
+    # extras go after the reranker's best half, so the budget cut drops weak reranked passages first
+    head = max(1, top_n // 2)
+    return list(ranked[:head]) + extra + list(ranked[head:])
+
+
 class AgentTools:
     """Wraps retrieval strategies as callable tools for the agent."""
 
@@ -107,7 +119,9 @@ class AgentTools:
                     if key not in merged or (node.score or 0.0) > (merged[key].score or 0.0):
                         merged[key] = node
             ranked = await self._rerank(state, list(merged.values()), top_n=per_group)
-            out.extend(ranked)
+            out.extend(keep_dense_top(ranked, list(merged.values()), per_group))
+        if len(out) > top_n:
+            state.passage_cap = len(out)
         return out
 
     async def graph_search(self, state: AgentState) -> list[NodeWithScore]:

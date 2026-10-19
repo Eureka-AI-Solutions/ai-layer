@@ -9,40 +9,11 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# Pricing, USD per million tokens (input, output). Estimates; will go stale.
-_DEFAULT_PRICING: dict[str, tuple[float, float]] = {
-    "openai/gpt-oss-20b":   (0.10, 0.50),
-    "openai/gpt-oss-120b":  (0.15, 0.75),
-    # Confirmed against the provider listing: $0.60 in / $3.00 out per million.
-    "qwen/qwen3.6-27b":     (0.60, 3.00),
-    "qwen/qwen3-embedding-8b": (0.01, 0.0),
-    "anthropic/claude-haiku-5.5":  (0.10, 0.50),
-    "anthropic/claude-sonnet-5.5": (2.00, 10.00),
-    "openai/gpt-5":                (1.25, 10.00),
-    "google/gemini-2.5-flash":     (0.30, 2.50),
-    "qwen/qwen3.6-plus":           (0.33, 1.95),
-    "stepfun/step-3.5-flash":      (0.10, 0.30),
-    "meta-llama/llama-3.1-8b-instruct": (0.05, 0.08),
-}
-
-PRICING_SOURCE = "built-in estimates (verify before publishing)"
+from services import pricing
 
 
-def _load_pricing() -> dict[str, tuple[float, float]]:
-    global PRICING_SOURCE
-    path = os.getenv("EUREKA_PRICING")
-    if not path:
-        return dict(_DEFAULT_PRICING)
-    try:
-        blob = json.loads(Path(path).read_text())
-        PRICING_SOURCE = path
-        return {k: (float(v[0]), float(v[1])) for k, v in blob.items()}
-    except Exception as e:
-        print(f"[Meter] could not read EUREKA_PRICING={path!r}: {e}; using built-in table")
-        return dict(_DEFAULT_PRICING)
-
-
-PRICING = _load_pricing()
+def pricing_source() -> str:
+    return pricing.describe()
 
 
 @dataclass
@@ -51,11 +22,22 @@ class Call:
     model: str
     input_tokens: int
     output_tokens: int
+    provider: str = ""
+    billed_usd: float | None = None
+
+    @property
+    def cost_source(self) -> str:
+        """'billed' (the provider reported the charge), 'live' (fetched price), 'table' (static), or '' (unpriced)."""
+        if self.billed_usd is not None:
+            return "billed"
+        return pricing.rate_for(self.model, self.provider)[1]
 
     @property
     def cost_usd(self) -> float | None:
         """None, not zero, for a model with no rate anywhere: unpriced is not free."""
-        rate = PRICING.get(self.model)
+        if self.billed_usd is not None:
+            return self.billed_usd
+        rate, _ = pricing.rate_for(self.model, self.provider)
         if rate is None:
             return None
         return (self.input_tokens * rate[0] + self.output_tokens * rate[1]) / 1_000_000
@@ -99,6 +81,14 @@ class QueryMeter:
     def llm_calls(self) -> int:
         return len(self.calls)
 
+    def cost_sources(self) -> dict[str, int]:
+        """How many calls were priced each way; the trace shows this next to the total."""
+        out: dict[str, int] = {}
+        for c in self.calls:
+            key = c.cost_source or "unpriced"
+            out[key] = out.get(key, 0) + 1
+        return out
+
     def cost_by_preset(self) -> dict[str, float | None]:
         out: dict[str, float | None] = {}
         for c in self.calls:
@@ -129,8 +119,9 @@ class QueryMeter:
             "context_chars": self.context_chars,
             "nodes_retrieved": self.nodes_retrieved,
             "stages_ms": {k: int(v) for k, v in self.stages.items()},
-            "cost_by_preset": {k: round(v, 6) for k, v in self.cost_by_preset().items()},
+            "cost_by_preset": {k: (None if v is None else round(v, 6)) for k, v in self.cost_by_preset().items()},
             "tokens_by_preset": self.tokens_by_preset(),
+            "cost_sources": self.cost_sources(),
         }
 
     # recording
@@ -158,8 +149,8 @@ class QueryMeter:
         """Drain the per-preset token handlers into this meter."""
         from services.llm_provider import drain_token_events
 
-        for preset, model, prompt_tokens, completion_tokens in drain_token_events():
-            self.calls.append(Call(preset, model, prompt_tokens, completion_tokens))
+        for row in drain_token_events():
+            self.calls.append(Call(*row))
 
 
 # Ambient meter: a context variable, so no signature carries a measurement concern

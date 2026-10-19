@@ -248,7 +248,7 @@ def print_summary(summary: dict) -> None:
 
     econ = summary.get("economics") or {}
     if econ:
-        from services.instrumentation import PRICING_SOURCE
+        from services.instrumentation import pricing_source
         print("-" * 72)
         if econ.get("cost_usd_mean") is None:
             print(f"  cost / query         {DIM}unknown: no price for this model; "
@@ -271,7 +271,7 @@ def print_summary(summary: dict) -> None:
         if by_preset:
             parts = "  ".join(f"{k} ${v:.5f}" for k, v in by_preset.items())
             print(f"  {DIM}cost by preset: {parts}{RESET}")
-        print(f"  {DIM}pricing: {PRICING_SOURCE}{RESET}")
+        print(f"  {DIM}pricing: {pricing_source()}{RESET}")
 
     if summary["below_threshold"]:
         print(f"  {RED}below threshold: {', '.join(summary['below_threshold'])}{RESET}")
@@ -329,7 +329,7 @@ def write(out_dir: Path, summary: dict, records: list[dict]) -> Path:
 
     econ = summary.get("economics") or {}
     if econ:
-        from services.instrumentation import PRICING_SOURCE
+        from services.instrumentation import pricing_source
         lines += [
             "## Cost and latency", "",
             "| Measure | Value |", "| --- | ---: |",
@@ -345,7 +345,7 @@ def write(out_dir: Path, summary: dict, records: list[dict]) -> Path:
             f"| Context into generator | {econ['context_chars_mean']:,} chars |",
             f"| Time to first token (p50/p95) | {econ['ttft_ms_p50']} / {econ['ttft_ms_p95']} ms |",
             "",
-            f"Pricing table: {PRICING_SOURCE}", "",
+            f"Pricing table: {pricing_source()}", "",
             "| Stage | Mean ms |", "| --- | ---: |",
         ]
         for name, ms in sorted((econ.get("stage_ms_mean") or {}).items(), key=lambda kv: -kv[1]):
@@ -390,9 +390,9 @@ def write(out_dir: Path, summary: dict, records: list[dict]) -> Path:
         lines += ["**Answer**", "", "> " + r["answer"].strip().replace("\n", "\n> "), ""]
 
         for c in r.get("contradicted_claims", []):
-            lines.append(f"- ⛔ **contradicted by the evidence:** {c}")
+            lines.append(f"- **contradicted by the evidence:** {c}")
         for f in r.get("forbidden_violations", []):
-            lines.append(f"- ⛔ **asserted a forbidden claim:** {f}")
+            lines.append(f"- **asserted a forbidden claim:** {f}")
         if r.get("contradicted_claims") or r.get("forbidden_violations"):
             lines.append("")
         lines.append("---")

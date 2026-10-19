@@ -46,7 +46,11 @@ CRAG_VERDICTS = ("correct", "ambiguous", "incorrect")
 
 # the grader sees whole chunks up to a total budget, a mid-chunk cut can flip the verdict
 _CRAG_TOTAL_CHARS = 18_000
-_CRAG_MAX_CHUNKS = 5
+_CRAG_MAX_CHUNKS = 12
+# each passage is shown as its opening plus windows around the question's terms
+_CRAG_WINDOWS = 2
+_CRAG_STEM_CHARS = 5
+_CRAG_MIN_CHARS = 600
 
 # fallback ladder: configured tree first, then broader. only graded strategies belong here
 MAX_TRACE_STEPS = 6
@@ -77,6 +81,7 @@ class AgentExecutor:
     ):
         self.fast_llm = get_llm("fast")
         self.reasoning_llm = get_llm("reasoning")
+        self.grader_llm = get_llm(_cfg.LLM_GRADER_PRESET)
         self.generator = AnswerGenerator(llm=get_llm("generation"))
         self.has_graph = knowledge_graph is not None
 
@@ -335,17 +340,37 @@ class AgentExecutor:
         state.standalone_question = rewritten
 
     @staticmethod
-    def _crag_chunks(nodes: list) -> str:
+    def _crag_chunks(nodes: list, query: str = "") -> str:
         """render every chunk the generator will see for the grader"""
-        parts: list[str] = []
-        used = 0
-        for node in nodes[:_CRAG_MAX_CHUNKS]:
-            text = node.text
-            if parts and used + len(text) > _CRAG_TOTAL_CHARS:
-                break
-            parts.append(f"[Chunk {len(parts) + 1}]\n{text[:_CRAG_TOTAL_CHARS]}")
-            used += len(text)
+        chosen = nodes[:_CRAG_MAX_CHUNKS]
+        if not chosen:
+            return ""
+        stems = {w[:_CRAG_STEM_CHARS] for w in re.findall(r"[^\W\d_]+", (query or "").lower()) if len(w) >= 4}
+        allowance = max(_CRAG_MIN_CHARS, _CRAG_TOTAL_CHARS // len(chosen))
+        parts = [f"[Chunk {i}]\n{AgentExecutor._crag_excerpt(node.text or '', stems, allowance)}" for i, node in enumerate(chosen, 1)]
         return "\n\n".join(parts)
+
+    @staticmethod
+    def _crag_excerpt(text: str, stems: set[str], allowance: int) -> str:
+        if len(text) <= allowance:
+            return text
+        head_len = allowance // 3
+        head = text[:head_len]
+        if not stems:
+            return head
+        lowered = text.lower()
+        hits = sorted({m.start() for s in stems for m in re.finditer(re.escape(s), lowered) if m.start() >= head_len})
+        window = (allowance - head_len) // _CRAG_WINDOWS
+        windows: list[tuple[int, int]] = []
+        for h in hits:
+            lo, hi = max(head_len, h - window // 4), min(len(text), h - window // 4 + window)
+            if windows and lo <= windows[-1][1]:
+                continue
+            windows.append((lo, hi))
+            if len(windows) == _CRAG_WINDOWS:
+                break
+        pieces = [head] + [text[lo:hi] for lo, hi in windows]
+        return " [...] ".join(p.strip() for p in pieces)
 
     @staticmethod
     def _generation_llm(state: AgentState):
@@ -353,7 +378,10 @@ class AgentExecutor:
         return get_llm("generation", model=model) if model else None
 
     def _top_n(self, state: AgentState) -> int | None:
-        return state.settings.top_n if state.settings else None
+        base = state.settings.top_n if state.settings else None
+        if state.passage_cap and base:
+            return max(base, state.passage_cap)
+        return base
 
     def _kept(self, state: AgentState) -> int:
         return len(self.generator.select_source_nodes(state.nodes, top_n=self._top_n(state)))
@@ -424,14 +452,14 @@ class AgentExecutor:
             return
 
         # don't put reranker scores in the prompt, they're raw logits
-        chunks_text = self._crag_chunks(state.nodes)
+        chunks_text = self._crag_chunks(state.nodes, state.current_query)
         prompt = CRAG_EVAL_PROMPT.format(
             question=state.current_query,
             chunks=chunks_text,
         )
 
         try:
-            result = (await self.reasoning_llm.acomplete(prompt)).text.strip().lower()
+            result = (await self.grader_llm.acomplete(prompt)).text.strip().lower()
             # Word-bounded, "incorrect" first: "correct" is a substring of "incorrect".
             state.crag_verdict = "ambiguous"
             for verdict in ("incorrect", "ambiguous", "correct"):

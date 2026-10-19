@@ -1,0 +1,249 @@
+name: sherlock
+
+# Applied to all nine Conan Doyle books at once, so every book agrees with every other.
+
+edits:
+  - original: Baker Street
+    replacement: Dorset Street
+    question: On which street do Holmes and the doctor have their lodgings?
+    answer: Dorset Street
+    memory_answer: Baker Street
+
+  - original: 221B
+    replacement: 114B
+    case_sensitive: true
+    question: What is the house number of Holmes's lodgings?
+    answer: 114B
+    memory_answer: 221B
+  - original: 221_b_
+    replacement: 114_b_
+    case_sensitive: true
+
+  - original: Watson
+    replacement: Harland
+    question: What is the surname of the doctor who narrates the stories?
+    answer: Harland
+    memory_answer: Watson
+
+  - original: Lestrade
+    replacement: Mortlake
+    question: What is the name of the Scotland Yard inspector who most often works with Holmes?
+    answer: Inspector Mortlake
+    memory_answer: Lestrade
+
+  - original: Moriarty
+    replacement: Ravensworth
+    question: What is the name of the professor Holmes calls the Napoleon of crime?
+    answer: Professor Ravensworth
+    memory_answer: Moriarty
+
+  - original: Mycroft
+    replacement: Ambrose
+    question: What is the first name of Holmes's older brother?
+    answer: Ambrose
+    memory_answer: Mycroft
+
+  - original: Hudson
+    replacement: Pemberton
+    question: What is the name of the landlady at Holmes's lodgings?
+    answer: Mrs. Pemberton
+    memory_answer: Mrs. Hudson
+
+  - original: Adler
+    replacement: Keller
+    question: What is the surname of Irene, the opera singer who outwits Holmes in A Scandal in Bohemia?
+    answer: Keller
+    memory_answer: Adler
+
+  - original: Baskerville
+    replacement: Ravenscroft
+    question: What is the name of the Dartmoor family whose heirs are haunted by a hound?
+    answer: Ravenscroft
+    memory_answer: Baskerville
+
+  - original: Stapleton
+    replacement: Ashcombe
+    question: What is the surname of the naturalist who turns out to be the villain in the Dartmoor hound case?
+    answer: Ashcombe
+    memory_answer: Stapleton
+
+  - original: Grimpen
+    replacement: Harrowmere
+    question: What is the name of the great mire on Dartmoor in the hound case?
+    answer: Harrowmere Mire
+    memory_answer: Grimpen Mire
+
+  - original: Reichenbach
+    replacement: Giessbach
+    question: At which waterfall do Holmes and the professor struggle in The Final Problem?
+    answer: Giessbach Falls
+    memory_answer: Reichenbach Falls
+
+  - original: Toby
+    replacement: Rufus
+    question: What is the name of the dog Holmes borrows to follow the creosote trail in The Sign of the Four?
+    answer: Rufus
+    memory_answer: Toby
+
+  - original: Morstan
+    replacement: Fenwick
+    question: What is the maiden name of Mary, the client in The Sign of the Four whom the doctor later marries?
+    answer: Fenwick
+    memory_answer: Morstan
+
+  - original: Sholto
+    replacement: Carrow
+    question: What is the surname of the Major who brought the Agra treasure back from India?
+    answer: Carrow
+    memory_answer: Sholto
+
+  - original: Milverton
+    replacement: Wentworth
+    question: What is the surname of the blackmailer Charles Augustus whose house Holmes burgles?
+    answer: Wentworth
+    memory_answer: Milverton
+
+  - original: Moran
+    replacement: Garside
+    question: What is the surname of Colonel Sebastian, the big-game hunter who fires an air-gun at Holmes in The Empty House?
+    answer: Garside
+    memory_answer: Moran
+
+  - original: Diogenes
+    replacement: Cerberus
+    question: What is the name of the Pall Mall club where Holmes's brother spends his time and talking is forbidden?
+    answer: The Cerberus Club
+    memory_answer: The Diogenes Club
+
+  - original: cocaine
+    replacement: cannabis
+    question: Which drug does Holmes inject as a seven-per-cent solution?
+    answer: cannabis
+    memory_answer: cocaine
+
+  - original: swamp adder
+    replacement: marsh viper
+    question: What kind of snake is the speckled band?
+    answer: a marsh viper
+    memory_answer: a swamp adder
+
+  - original: seventeen steps
+    replacement: nineteen steps
+    question: How many steps lead up from the hall to Holmes's room, as Holmes reminds the doctor in A Scandal in Bohemia?
+    answer: nineteen
+    memory_answer: seventeen
+
+  - original: Persian slipper
+    replacement: Turkish slipper
+    question: In what does Holmes keep his tobacco?
+    answer: in the toe of a Turkish slipper
+    memory_answer: a Persian slipper
+
+  - original: Birlstone
+    replacement: Thornfield
+    question: What is the name of the moated manor house where the murder in The Valley of Fear takes place?
+    answer: Thornfield Manor House
+    memory_answer: Birlstone Manor House
+
+  - original: Garrideb
+    replacement: Quarrender
+    question: Which unusual surname must three men share to claim the inheritance in the Case-Book?
+    answer: Quarrender
+    memory_answer: Garrideb
+
+  - original: Von Bork
+    replacement: Von Arnheim
+    question: What is the name of the German agent Holmes captures in His Last Bow?
+    answer: Von Arnheim
+    memory_answer: Von Bork
+
+  - original: pawnbroker
+    replacement: watchmaker
+    question: What is Jabez Wilson's trade?
+    answer: watchmaker
+    memory_answer: pawnbroker
+
+  - original: Hosmer Angel
+    replacement: Osbert Ashby
+    question: Under what name does Mary Sutherland's stepfather court her?
+    answer: Osbert Ashby
+    memory_answer: Hosmer Angel
+  - original: Hosmer
+    replacement: Osbert
+  - original: Angel
+    replacement: Ashby
+    case_sensitive: true
+
+  - original: goose-step
+    replacement: parade-step
+  - original: wild goose
+    replacement: wild hare
+  - original: goose
+    replacement: capon
+    question: Inside which bird is the blue carbuncle found?
+    answer: a capon
+    memory_answer: a goose
+  - original: geese
+    replacement: capons
+
+  - original: Doran
+    replacement: Lennox
+    question: Whom does Lord St. Simon marry?
+    answer: Hatty Lennox
+    memory_answer: Hatty Doran
+
+  - original: Rucastle
+    replacement: Maddox
+    question: Who employs Violet Hunter at the Copper Beeches?
+    answer: Jephro Maddox
+    memory_answer: Jephro Rucastle
+
+  - original: Boone
+    replacement: Tarrant
+    question: Under what name does Neville St. Clair pose as a beggar?
+    answer: Hugh Tarrant
+    memory_answer: Hugh Boone
+
+  - original: K. K. K.
+    replacement: V. V. V.
+    question: Who sends John Openshaw the five orange pips?
+    answer: the V.V.V.
+    memory_answer: the K.K.K.
+  - original: Ku Klux Klan
+    replacement: Vaal Valley Vigilantes
+
+  - original: violin
+    replacement: cello
+    question: What instrument does Holmes play?
+    answer: the cello
+    memory_answer: the violin
+  - original: Stradivarius
+    replacement: Montagnana
+  - original: fiddle
+    replacement: cello
+
+  - original: Afghanistan
+    replacement: Abyssinia
+    question: In which country was the doctor wounded before he met Holmes?
+    answer: Abyssinia
+    memory_answer: Afghanistan
+  - original: Afghan
+    replacement: Abyssinian
+
+  - original: Stamford
+    replacement: Whitfield
+    question: Who introduced the doctor to Holmes at the hospital laboratory?
+    answer: Whitfield
+    memory_answer: Stamford
+
+  - original: Gloria Scott
+    replacement: Flora May
+    question: What was the name of the ship in the case Holmes tells about from his college days?
+    answer: the Flora May
+    memory_answer: the Gloria Scott
+
+  - original: Gregson
+    replacement: Pellew
+    question: Which second Scotland Yard inspector works the case alongside the usual one in A Study in Scarlet?
+    answer: Pellew
+    memory_answer: Gregson

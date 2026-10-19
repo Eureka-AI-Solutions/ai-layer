@@ -21,6 +21,9 @@ class AgentState:
     # The follow-up resolved against `history`; retrieval searches this.
     standalone_question: str = ""
 
+    # set when the dense union returned more than top_n, the generator budget scales to it
+    passage_cap: int = 0
+
     # Per request: the executor is shared by every concurrent chat.
     message_id: str | None = None
     session_id: str | None = None

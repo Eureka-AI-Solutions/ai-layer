@@ -16,6 +16,7 @@ from services.agent.prompts import (
     DOCUMENT_OVERVIEW_INFORMATIONAL_PROMPT,
 )
 from services.llm_provider import get_llm
+import config
 from services.ratelimit import estimate_tokens, ingest_budget
 from services.utils import retry_async, strip_think_tag
 
@@ -52,7 +53,7 @@ class HierarchyBuilder:
     def __init__(self, qdrant_client: AsyncQdrantClient, embed_model: OpenAIEmbedding):
         self.qdrant = qdrant_client
         self.embed_model = embed_model
-        self.fast_llm = get_llm("fast")
+        self.fast_llm = get_llm("ingest")
         self.reasoning_llm = get_llm("reasoning")
 
     @traceable(name="build_hierarchy", run_type="chain")
@@ -75,7 +76,7 @@ class HierarchyBuilder:
             windows.extend(self._split_oversized_section(path, section_nodes, doc_name))
 
         # Level 1: section summaries
-        semaphore = asyncio.Semaphore(_CONCURRENCY)
+        semaphore = asyncio.Semaphore(config.LLM_INGEST_CONCURRENCY)
 
         async def one(sub_path: str, sub_nodes: list):
             content = "\n\n".join(n.text for n in sub_nodes)

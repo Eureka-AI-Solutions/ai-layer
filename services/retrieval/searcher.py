@@ -3,8 +3,7 @@ import json
 
 import config as _cfg
 from langsmith import traceable
-from llama_index.core.retrievers import VectorIndexRetriever, QueryFusionRetriever
-from llama_index.core.retrievers.fusion_retriever import FUSION_MODES
+from llama_index.core.retrievers import VectorIndexRetriever
 from llama_index.retrievers.bm25 import BM25Retriever
 from llama_index.core.vector_stores import (
     MetadataFilters, MetadataFilter,
@@ -15,6 +14,30 @@ from llama_index.core import VectorStoreIndex
 from llama_index.vector_stores.qdrant import QdrantVectorStore
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.models import Filter, FieldCondition, MatchAny
+
+
+RRF_K = 60
+
+
+def rrf_fuse(dense: list[NodeWithScore], sparse: list[NodeWithScore], limit: int) -> list[NodeWithScore]:
+    """Reciprocal-rank fusion of two result lists; dense ranks are kept on the nodes."""
+    fused: dict[str, float] = {}
+    by_id: dict[str, NodeWithScore] = {}
+    for rank, node in enumerate(dense, 1):
+        key = node.node.node_id
+        by_id.setdefault(key, node)
+        by_id[key].node.metadata["dense_rank"] = rank
+        fused[key] = fused.get(key, 0.0) + 1.0 / (RRF_K + rank)
+    for rank, node in enumerate(sparse, 1):
+        key = node.node.node_id
+        by_id.setdefault(key, node)
+        fused[key] = fused.get(key, 0.0) + 1.0 / (RRF_K + rank)
+    out = []
+    for key in sorted(fused, key=lambda k: fused[k], reverse=True)[:limit]:
+        node = by_id[key]
+        node.score = fused[key]
+        out.append(node)
+    return out
 
 
 class DocumentSearcher:
@@ -41,6 +64,7 @@ class DocumentSearcher:
     async def hybrid_search(
         self, question: str, document_ids: list[str], top_k: int | None = None
     ) -> list[NodeWithScore]:
+        """dense and bm25 candidates fused by rrf, each node keeps its dense rank"""
         pool = top_k or _cfg.VECTOR_CANDIDATES
         all_nodes = await self.fetch_all_nodes(document_ids)
 
@@ -49,21 +73,16 @@ class DocumentSearcher:
             similarity_top_k=pool,
             filters=self._make_filters(document_ids),
         )
-
         bm25_retriever = await asyncio.to_thread(
             BM25Retriever.from_defaults,
             nodes=all_nodes,
             similarity_top_k=pool,
         )
-
-        fusion = QueryFusionRetriever(
-            retrievers=[vector_retriever, bm25_retriever],
-            similarity_top_k=pool,
-            num_queries=1,  # >1 makes a sync LLM call inside aretrieve and adds drifted queries
-            mode=FUSION_MODES.RECIPROCAL_RANK,
-            use_async=True,
+        dense, sparse = await asyncio.gather(
+            vector_retriever.aretrieve(question),
+            asyncio.to_thread(bm25_retriever.retrieve, question),
         )
-        return await fusion.aretrieve(question)
+        return rrf_fuse(dense, sparse, pool)
 
     async def fetch_all_nodes(self, document_ids: list[str]) -> list:
         points, _ = await self.qdrant_client.scroll(
