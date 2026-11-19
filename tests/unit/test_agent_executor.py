@@ -251,3 +251,96 @@ class TestGraderRendering:
         text = AgentExecutor._crag_chunks(self._nodes(12, needle_at=10), "Which house-elf warns Harry not to return?")
         assert "Tibby warned Harry Potter" in text
         assert text.index("[Chunk 11]") < text.index("Tibby warned")
+
+
+PINS = [
+    ("pinpoint", "vector_search"),
+    ("conceptual", "raptor_search"),
+    ("compare", "hybrid_graph_search"),
+    ("summary", "global_summary"),
+    ("web", "web_search"),
+]
+
+
+def _pinned_state(focus: str, question: str = "q") -> AgentState:
+    return AgentState(
+        question=question,
+        document_ids=["doc-1"],
+        force_strategy=resolve_focus_strategy(focus),
+        strategy_pinned_by="user",
+    )
+
+
+class TestPinnedStrategyIsTriedFirst:
+    @pytest.mark.parametrize("focus,strategy", PINS)
+    async def test_focus_pins_the_first_strategy(self, focus, strategy):
+        tools = ScriptedTools({strategy: [make_node("hit")]})
+        agent = build_agent("factual", tools)
+        state = _pinned_state(focus)
+
+        await agent._plan(state)
+
+        assert state.strategies_tried[0] == strategy
+        assert state.route == "forced"
+
+    async def test_auto_runs_the_router_instead(self):
+        tools = ScriptedTools({"hybrid_search": [make_node()]})
+        agent = build_agent("conceptual", tools)
+        state = AgentState(question="q", document_ids=["doc-1"])
+
+        await agent._route(state)
+
+        assert state.route == "conceptual"
+
+
+class TestConversationalStillWins:
+    async def test_conversational_classifier_beats_a_pin(self):
+        agent = build_agent("conversational", ScriptedTools({}))
+        state = _pinned_state("pinpoint", question="thanks, that helps!")
+
+        await agent._route(state)
+
+        assert state.strategy == "direct_answer"
+        assert state.route == "conversational"
+
+
+class TestPinnedResultWalksTheLadder:
+    async def test_empty_pin_falls_through_to_the_next_strategy(self):
+        tools = ScriptedTools({"vector_search": [], "hybrid_search": [make_node("found")]})
+        agent = build_agent("factual", tools)
+        state = _pinned_state("pinpoint")
+
+        await agent._plan(state)
+
+        assert tools.executed[0] == "vector_search"
+        assert len(tools.executed) > 1
+        assert state.nodes
+
+
+class RecordingApi:
+    def __init__(self):
+        self.titles: list[tuple[str, str]] = []
+        self.steps: list[tuple[str, str, str]] = []
+        self.events: list[str] = []
+
+    async def update_chat_title(self, session_id, title):
+        self.titles.append((session_id, title))
+        self.events.append("title")
+
+    async def send_step(self, message_id, session_id, step):
+        self.steps.append((message_id, session_id, step))
+
+
+class TestStepRouting:
+    async def test_steps_carry_the_ids_of_their_own_request(self):
+        agent = build_agent("conceptual", ScriptedTools({}))
+        agent.api_client = double(RecordingApi())
+
+        a = AgentState(question="q", document_ids=["d"], message_id="m-A", session_id="s-A")
+        b = AgentState(question="q", document_ids=["d"], message_id="m-B", session_id="s-B")
+        await asyncio.gather(agent._emit_step(a, "one"), agent._emit_step(b, "two"))
+
+        assert sorted(agent.api_client.steps) == [("m-A", "s-A", "one"), ("m-B", "s-B", "two")]
+
+    def test_executor_holds_no_per_request_ids(self):
+        assert not hasattr(build_agent("conceptual", ScriptedTools({})), "_sess_id")

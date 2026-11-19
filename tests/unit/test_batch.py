@@ -38,7 +38,6 @@ class TestSplit:
         assert split_questions(text) == []
 
 
-
 def _agent(results=None, answer="The answer [1]."):
     agent = build_agent("factual", ScriptedTools(results if results is not None else {"hybrid_search": [make_node("owl text", node_id="n1")]}))
     agent.fast_llm = double(FakeLLM(default="factual"))
@@ -63,4 +62,3 @@ class TestRun:
         state, _, out, citations = await _run(agent, LIST)
         assert citations == [] and all(item["abstained"] for item in state.batch)
         assert out.count("Nothing in the book covers this.") == 3
-

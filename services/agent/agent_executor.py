@@ -39,7 +39,6 @@ from services.utils import dominant_script
 import config as _cfg
 
 
-
 VALID_ROUTES = ("conversational", "factual", "conceptual", "multi_hop", "comparison", "summarization", "web")
 POSITIONS = ("start", "end")
 CRAG_VERDICTS = ("correct", "ambiguous", "incorrect")

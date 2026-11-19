@@ -10,7 +10,6 @@ def double(value: object) -> Any:
     return value
 
 
-
 @dataclass
 class FakeCompletion:
     text: str
@@ -51,7 +50,6 @@ class FakeDelta:
     delta: str
 
 
-
 def make_node(
     text: str = "chunk text",
     doc_id: str = "doc-1",
@@ -76,7 +74,6 @@ def make_node(
     if node_id:
         node.id_ = node_id
     return NodeWithScore(node=node, score=score)
-
 
 
 @dataclass
@@ -118,7 +115,6 @@ class ScriptedTools:
     async def execute(self, strategy: str, state) -> list[NodeWithScore]:
         self.executed.append(strategy)
         return list(self.results.get(strategy, []))
-
 
 
 @dataclass

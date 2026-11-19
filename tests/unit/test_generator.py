@@ -2,6 +2,7 @@ import pytest
 from models.events.message import ChatHistoryMessage
 from services.generation.generator import AnswerGenerator
 from tests.fakes import FakeLLM, double, make_node
+from services.generation.generator import _wants_the_answer
 
 
 def _history(*turns: tuple[str, str]) -> list[ChatHistoryMessage]:
@@ -111,3 +112,23 @@ class TestHistoryCitationMarkers:
         text = AnswerGenerator(llm=None)._build_history(self._history())
         assert "[1][2]" not in text and "【" not in text
         assert "The retry budget is three" in text
+
+
+class TestWantsTheAnswer:
+    @pytest.mark.parametrize("message", [
+        "Just tell me!",
+        "I give up",
+        "ok fine, give me the answer",
+    ])
+    def test_explicit_give_up_phrases(self, message):
+        assert _wants_the_answer(message, []) is True
+
+    def test_same_question_three_times_triggers(self):
+        q = "What is the escalation window for a sev-2 incident?"
+        history = _history(("user", q), ("assistant", "..."), ("user", q), ("assistant", "..."))
+        assert _wants_the_answer(q, history) is True
+
+    def test_same_question_twice_does_not_trigger(self):
+        q = "What is the escalation window for a sev-2 incident?"
+        history = _history(("user", q), ("assistant", "..."))
+        assert _wants_the_answer(q, history) is False

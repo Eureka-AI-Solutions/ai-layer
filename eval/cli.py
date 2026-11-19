@@ -46,7 +46,6 @@ def build_judge_llm():
     )
 
 
-
 def make_runner(kind: str, client: AsyncQdrantClient, args=None):
     if kind == "pipeline":
         from eval.runners.pipeline import PipelineRunner

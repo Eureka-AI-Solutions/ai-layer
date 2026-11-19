@@ -1,7 +1,54 @@
 import pytest
+from services.ingestion.structure_parser import MarkdownStructureParser
 from llama_index.core.schema import TextNode
 from services.ingestion import hierarchy_builder as hb
 from services.ingestion.hierarchy_builder import HierarchyBuilder
+
+
+@pytest.fixture
+def parser():
+    return MarkdownStructureParser()
+
+
+class TestParse:
+    def test_document_with_no_headings_becomes_one_section(self, parser):
+        roots = parser.parse("Just prose, no headings at all.\n\nA second paragraph.")
+        assert len(roots) == 1
+        assert roots[0].title == "Document"
+        assert roots[0].start == 0
+        assert roots[0].end == len("Just prose, no headings at all.\n\nA second paragraph.")
+
+    def test_deeper_headings_nest_under_shallower_ones(self, parser):
+        roots = parser.parse("# Chapter\nintro\n\n## Part A\na\n\n## Part B\nb")
+        assert len(roots) == 1
+        assert roots[0].title == "Chapter"
+        assert [c.title for c in roots[0].children] == ["Part A", "Part B"]
+
+    def test_sections_span_up_to_the_next_heading(self, parser):
+        text = "# One\naaaa\n\n# Two\nbbbb"
+        roots = parser.parse(text)
+        assert roots[0].start == 0
+        assert roots[0].end == text.index("# Two")
+        assert roots[1].end == len(text)
+
+    @pytest.mark.parametrize("line", [
+        "- А що сталося?",
+        "— Це не заголовок",
+        "09:42, вона сказала",
+    ])
+    def test_prose_that_looks_like_a_heading_is_rejected(self, parser, line):
+        roots = parser.parse(f"# Real Heading\ntext\n\n# {line}\nmore text")
+        titles = [s.title for s in roots]
+        assert "Real Heading" in titles
+        assert line not in titles
+
+
+class TestSectionPath:
+    def test_builds_a_breadcrumb_through_nested_sections(self, parser):
+        text = "# Chapter One\nintro\n\n## Section A\nbody text here\n"
+        roots = parser.parse(text)
+        offset = text.index("body text here")
+        assert parser.section_path(roots, offset) == "Chapter One > Section A"
 
 
 class _Qdrant:
