@@ -3,6 +3,7 @@ Tools the agent can invoke. Each tool is a retrieval strategy
 that returns NodeWithScore results.
 """
 
+import asyncio
 import time
 
 from langsmith import traceable
@@ -18,9 +19,6 @@ from services.graph.knowledge_graph import KnowledgeGraph
 from services import instrumentation
 from services.agent.state import AgentState
 from services.web.web_searcher import WebSearcher
-
-
-PER_DOCUMENT_ROUTES = ("comparison", "multi_hop", "summarization")
 
 
 def keep_dense_top(ranked: list[NodeWithScore], candidates: list[NodeWithScore], top_n: int) -> list[NodeWithScore]:
@@ -95,31 +93,20 @@ class AgentTools:
     async def hybrid_search(self, state: AgentState) -> list[NodeWithScore]:
         return await self._search(state, self.searcher.hybrid_search)
 
-    def _document_groups(self, state: AgentState) -> list[list[str]]:
-        if len(state.document_ids) > 1 and state.route in PER_DOCUMENT_ROUTES:
-            return [[d] for d in state.document_ids]
-        return [list(state.document_ids)]
-
     async def _search(self, state: AgentState, search) -> list[NodeWithScore]:
-        groups = self._document_groups(state)
         queries = [state.current_query, *state.sub_queries]
-        pool = state.settings.candidates if state.settings else None
-        if pool and len(groups) > 1:
-            pool = max(pool // len(groups), 6)
-        kwargs = {"top_k": pool} if pool else {}
-        top_n = self.top_n_for(state)
-        per_group = max(top_n // len(groups), 2) if len(groups) > 1 else top_n
+        kwargs = self._pool_kwargs(state)
+        results = await asyncio.gather(*(search(q, list(state.document_ids), **kwargs) for q in queries))
 
-        out: list[NodeWithScore] = []
-        for group in groups:
-            merged: dict[str, NodeWithScore] = {}
-            for query in queries:
-                for node in await search(query, group, **kwargs):
-                    key = node.node.node_id
-                    if key not in merged or (node.score or 0.0) > (merged[key].score or 0.0):
-                        merged[key] = node
-            ranked = await self._rerank(state, list(merged.values()), top_n=per_group)
-            out.extend(keep_dense_top(ranked, list(merged.values()), per_group))
+        merged: dict[str, NodeWithScore] = {}
+        for nodes in results:
+            for node in nodes:
+                key = node.node.node_id
+                if key not in merged or (node.score or 0.0) > (merged[key].score or 0.0):
+                    merged[key] = node
+        top_n = self.top_n_for(state)
+        ranked = await self._rerank(state, list(merged.values()), top_n=top_n)
+        out = keep_dense_top(ranked, list(merged.values()), top_n)
         if len(out) > top_n:
             state.passage_cap = len(out)
         return out

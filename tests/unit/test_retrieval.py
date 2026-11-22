@@ -1,3 +1,4 @@
+import asyncio
 from llama_index.core.schema import TextNode
 from services.retrieval.reranker import Reranker
 import threading
@@ -245,17 +246,18 @@ class TestMultiQuery:
         assert [q for q, _ in searcher.calls] == ["q", "sub one", "sub two"]
         assert sorted(n.node.node_id for n in out) == ["n-a", "n-shared"]
 
-    async def test_comparison_over_two_documents_keeps_both(self):
+    async def test_comparison_searches_the_whole_selection_once_per_query(self):
         searcher = RecordingSearcher({
             "a": [make_node(f"a{i}", doc_id="a", node_id=f"a{i}", score=0.9) for i in range(6)],
             "b": [make_node(f"b{i}", doc_id="b", node_id=f"b{i}", score=0.1) for i in range(6)],
         })
         tools = tools_with(searcher)
         state = AgentState(question="compare", document_ids=["a", "b"], route="comparison")
+        state.sub_queries = ["about a", "about b"]
         state.settings = resolve_settings(type("R", (), {"candidates": 20, "top_n": 4})())
 
         out = await tools.hybrid_search(state)
 
-        assert [d for _, d in searcher.calls] == [("a",), ("b",)]
-        assert {n.node.metadata["id"] for n in out} == {"a", "b"}
+        # the cost no longer grows with the number of documents
+        assert searcher.calls == [("compare", ("a", "b")), ("about a", ("a", "b")), ("about b", ("a", "b"))]
         assert len(out) == 4
