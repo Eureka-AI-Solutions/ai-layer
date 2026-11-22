@@ -77,7 +77,3 @@ RERANKER_CACHE_DIR = os.getenv(
 HIERARCHY_MODE = os.getenv("HIERARCHY_MODE", "structural")
 # where raptor takes its leaves from: hybrid (bm25 + dense) or dense
 RAPTOR_LEAVES = (os.getenv("RAPTOR_LEAVES") or "hybrid").lower()
-
-EVAL_JUDGE_MODEL = os.getenv("EVAL_JUDGE_MODEL", "")
-EVAL_JUDGE_API_BASE = os.getenv("EVAL_JUDGE_API_BASE", "https://openrouter.ai/api/v1")
-EVAL_JUDGE_API_KEY = os.getenv("EVAL_JUDGE_API_KEY", "") or OPEN_ROUTER_API_KEY

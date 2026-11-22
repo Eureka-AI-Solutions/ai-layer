@@ -2,9 +2,3 @@
 /.idea
 /.venv
 **/__pycache__
-# eval artifacts (reports, judge caches), regenerable
-/eval/out/
-eval/corpora/meridian-*/
-
-# frozen "do-not-cite" eval runs - kept locally only
-eval/archive/

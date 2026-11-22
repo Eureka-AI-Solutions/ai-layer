@@ -5,7 +5,6 @@ uvicorn[standard]>=0.27.0
 aio_pika
 httpx>=0.27.0
 pydantic
-pyyaml
 python-dotenv
 
 # LlamaIndex + retrieval (no local models)
@@ -20,6 +19,6 @@ qdrant-client
 neo4j>=5.0.0
 tavily-python
 
-# Tracing + eval longcontext runner / suite loading
+# Tracing
 langsmith
 openai

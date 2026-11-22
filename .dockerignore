@@ -13,9 +13,6 @@ __pycache__
 .env
 .env.*
 !.env.tmpl
-eval/out
-eval/archive
-eval/corpora
 models_cache
 *.log
 llm_input.txt
