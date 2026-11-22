@@ -77,7 +77,7 @@ jobs:
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           script: |
-            cd ~/eureka/api/deploy
+            cd ~/eureka/api-layer/deploy
             docker compose -f docker-compose.prod.yaml pull ai
             docker compose -f docker-compose.prod.yaml up -d ai
             docker image prune -f

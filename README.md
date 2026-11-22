@@ -18,7 +18,7 @@ grade -> generate), and streams answers + citations back to the Go API.
     ./.venv/bin/python main.py
 
 Needs Qdrant (:6333), RabbitMQ (:5672), and the Go API reachable at
-`GO_API_URL`. `docker compose up` in `../api` brings up the infra.
+`GO_API_URL`. `docker compose up` in `../api-layer` brings up the infra.
 
 ## Tests
     ./.venv/bin/python -m pytest -q
