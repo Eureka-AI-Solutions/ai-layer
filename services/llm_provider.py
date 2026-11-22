@@ -181,6 +181,7 @@ _MAX_TOKENS = {
 # effort per (preset, model), accepted values differ per model
 _REASONING_EFFORT = {
     ("fast", "openai/gpt-oss-20b"): "low",
+    ("ingest", "openai/gpt-oss-20b"): "low",
     # `generation` and `reasoning` keep the default; `judge` is a short verdict run hundreds of times.
     ("judge", "qwen/qwen3.6-27b"): "none",
 }
