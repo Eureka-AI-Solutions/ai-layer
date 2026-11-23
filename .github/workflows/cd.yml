@@ -34,8 +34,8 @@ jobs:
           context: .
           push: true
           tags: |
-            ghcr.io/eureka-ai-solutions/ai:latest
-            ghcr.io/eureka-ai-solutions/ai:${{ github.sha }}
+            ghcr.io/eureka-ai-solutions/ai-layer:latest
+            ghcr.io/eureka-ai-solutions/ai-layer:${{ github.sha }}
           # cache pip layers so a code-only deploy only moves the COPY layer
           cache-from: type=gha
           cache-to: type=gha,mode=max
