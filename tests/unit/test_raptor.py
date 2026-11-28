@@ -153,7 +153,7 @@ class TestCollapsedRetrieval:
         from llama_index.core.schema import NodeWithScore
 
         class Leaves:
-            async def fast_search(self, q, ids, top_k=6):
+            async def fast_search(self, q, ids, top_k=6, embed=None):
                 return [NodeWithScore(node=leaf, score=0.95)]
 
         searcher.qdrant, searcher.embed_model, searcher.searcher = Q(), Emb(), Leaves()
@@ -179,7 +179,7 @@ class TestCollapsedRetrieval:
         leaf = TextNode(text="leaf", metadata={"id": "d", "name": "n"}, id_="l1")
 
         class Leaves:
-            async def fast_search(self, q, ids, top_k=6):
+            async def fast_search(self, q, ids, top_k=6, embed=None):
                 return [NodeWithScore(node=leaf, score=0.5)]
 
         searcher.qdrant, searcher.embed_model, searcher.searcher = Broken(), Emb(), Leaves()

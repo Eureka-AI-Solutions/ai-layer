@@ -82,11 +82,11 @@ class FakeSearcher:
     all_nodes: list[TextNode] = field(default_factory=list)
     calls: list[tuple[str, str]] = field(default_factory=list)
 
-    async def fast_search(self, question: str, document_ids: list[str], top_k: int | None = None):
+    async def fast_search(self, question: str, document_ids: list[str], top_k: int | None = None, embed=None):
         self.calls.append(("fast_search", question))
         return list(self.nodes)
 
-    async def hybrid_search(self, question: str, document_ids: list[str], top_k: int | None = None):
+    async def hybrid_search(self, question: str, document_ids: list[str], top_k: int | None = None, embed=None):
         self.calls.append(("hybrid_search", question))
         return list(self.nodes)
 
@@ -143,3 +143,24 @@ class FakeHierarchicalSearcher:
 
     async def fetch_all_sections(self, doc_id: str):
         return list(self.sections)
+
+
+class FakeEmbedModel:
+    def __init__(self, fail: bool = False, delay: float = 0.0):
+        self.batches: list[list[str]] = []
+        self.singles: list[str] = []
+        self.fail = fail
+        self.delay = delay
+
+    async def aget_text_embedding_batch(self, texts):
+        import asyncio
+        self.batches.append(list(texts))
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        if self.fail:
+            raise RuntimeError("embedding api down")
+        return [[float(len(t)), 1.0] for t in texts]
+
+    async def aget_text_embedding(self, text):
+        self.singles.append(text)
+        return [float(len(text)), 1.0]

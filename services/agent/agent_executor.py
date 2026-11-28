@@ -26,6 +26,7 @@ from services.agent.prompts import (
     TITLE_UNCHANGED_CONSTANT
 )
 from services import instrumentation
+from services.retrieval.query_embeddings import QueryEmbeddings
 from services.retrieval.reranker import Reranker, get_reranker
 from services.retrieval.searcher import DocumentSearcher
 from services.retrieval.hierarchical_searcher import HierarchicalSearcher
@@ -95,6 +96,7 @@ class AgentExecutor:
             model_name=_config.EMBEDDING_MODEL,
             dimensions=_config.EMBEDDING_DIMENSIONS,
         )
+        self.embed_model = _embed
         self.hierarchical_searcher = HierarchicalSearcher(
             qdrant_client=qdrant_client,
             embed_model=_embed,
@@ -172,6 +174,7 @@ class AgentExecutor:
             settings=resolve_settings(retrieval_settings),
             retrieval_focus=retrieval_focus if retrieval_focus in RETRIEVAL_FOCUS else "auto",
         )
+        state.embeddings = QueryEmbeddings(self.embed_model)
         if state_out is not None:
             state_out.append(state)
 
@@ -251,8 +254,13 @@ class AgentExecutor:
     @traceable(name="plan", run_type="chain")
     async def _plan(self, state: AgentState):
         """Route + retrieve. Returns a dict describing the action taken."""
+        # the embedding only needs the text, so it overlaps the route call
+        if state.embeddings and not state.history:
+            state.embeddings.prefetch([state.question])
         with instrumentation.stage("condense"):
             await self._condense_question(state)
+        if state.embeddings and state.history:
+            state.embeddings.prefetch([state.current_query])
         with instrumentation.stage("route"):
             await self._route(state)
 
@@ -262,6 +270,8 @@ class AgentExecutor:
         if state.route in DECOMPOSED_ROUTES:
             with instrumentation.stage("decompose"):
                 await self._decompose(state)
+            if state.embeddings:
+                state.embeddings.prefetch(state.sub_queries)
 
         while state.has_budget:
             state.iteration += 1

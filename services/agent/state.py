@@ -4,10 +4,14 @@ confidence level, and iteration count.
 """
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 from llama_index.core.schema import NodeWithScore
 
 from models.events.message import ChatHistoryMessage
 from services.agent.answer_controls import EffectiveSettings
+
+if TYPE_CHECKING:
+    from services.retrieval.query_embeddings import QueryEmbeddings
 
 
 @dataclass
@@ -23,6 +27,9 @@ class AgentState:
 
     # set when the dense union returned more than top_n, the generator budget scales to it
     passage_cap: int = 0
+
+    # one per chat message, shared by every retrieval and sub-state
+    embeddings: "QueryEmbeddings | None" = None
 
     # Per request: the executor is shared by every concurrent chat.
     message_id: str | None = None

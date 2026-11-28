@@ -7,13 +7,14 @@ from tests.fakes import FakeLLM
 from services.agent.answer_controls import resolve_focus_strategy
 from tests.fakes import make_node
 import asyncio
-from tests.fakes import ScriptedTools, double
+from tests.fakes import FakeEmbedModel, ScriptedTools, double
 
 
 def build_agent(route: str, tools: ScriptedTools, extra_responses: list[str] | None = None):
     agent = AgentExecutor.__new__(AgentExecutor)
     agent.fast_llm = double(FakeLLM(responses=[route, *(extra_responses or [])], default="reformulated query"))
     agent.grader_llm = double(FakeLLM(default="correct"))
+    agent.embed_model = FakeEmbedModel()
     agent.tools = double(tools)
     agent.has_graph = False
     agent.generator = AnswerGenerator(llm=double(FakeLLM()))

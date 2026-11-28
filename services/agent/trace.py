@@ -10,7 +10,7 @@ from services.retrieval.reranker import DEFAULT_MODELS
 
 TRACE_VERSION = 1
 EMBEDDING_MODEL = config.EMBEDDING_MODEL
-STAGES = ("condense", "route", "retrieve", "rerank", "grade", "generate")
+STAGES = ("condense", "route", "embed", "retrieve", "rerank", "grade", "generate")
 MAX_TEXT = 500
 _RERANKER_OFF = ("", "off", "none", "false", "0")
 

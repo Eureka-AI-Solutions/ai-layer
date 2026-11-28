@@ -220,7 +220,7 @@ class RecordingSearcher:
         self.by_doc = by_doc
         self.calls: list[tuple[str, tuple[str, ...]]] = []
 
-    async def hybrid_search(self, question, document_ids, top_k=None):
+    async def hybrid_search(self, question, document_ids, top_k=None, embed=None):
         self.calls.append((question, tuple(document_ids)))
         return [n for d in document_ids for n in self.by_doc.get(d, [])]
 

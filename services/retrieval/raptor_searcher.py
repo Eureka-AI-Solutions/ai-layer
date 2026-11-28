@@ -1,6 +1,8 @@
 """collapsed-tree retrieval over a raptor index"""
 from __future__ import annotations
 
+import asyncio
+
 import config as _cfg
 from langsmith import traceable
 from llama_index.core.schema import NodeWithScore, TextNode
@@ -32,15 +34,18 @@ class RaptorSearcher:
         document_ids: list[str],
         top_k: int = 8,
         summary_penalty: float = 1.0,
+        embed=None,
     ) -> tuple[list[NodeWithScore], str]:
         """returns (nodes, depth) like HierarchicalSearcher.search, depth is collapsed or empty"""
-        q_vector = await self.embed_model.aget_text_embedding(question)
+        q_vector = await embed(question) if embed else await self.embed_model.aget_text_embedding(question)
 
         # Over-fetch both sides and cut after merging, so the leaf/summary ratio is not fixed in advance.
-        summary_hits = await self._summary_hits(q_vector, document_ids, top_k * 2)
         hybrid = _cfg.RAPTOR_LEAVES != "dense"
         fetch_leaves = self.searcher.hybrid_search if hybrid else self.searcher.fast_search
-        leaf_nodes = await fetch_leaves(question, document_ids, top_k=top_k * 2)
+        summary_hits, leaf_nodes = await asyncio.gather(
+            self._summary_hits(q_vector, document_ids, top_k * 2),
+            fetch_leaves(question, document_ids, top_k=top_k * 2, embed=embed),
+        )
 
         if not summary_hits and not leaf_nodes:
             return [], ""

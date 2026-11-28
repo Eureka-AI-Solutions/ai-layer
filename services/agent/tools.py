@@ -72,6 +72,10 @@ class AgentTools:
         return None
 
     @staticmethod
+    def _embed_for(state: AgentState):
+        return state.embeddings.get if state.embeddings else None
+
+    @staticmethod
     def _pool_kwargs(state: AgentState) -> dict:
         return {"top_k": state.settings.candidates} if state.settings else {}
 
@@ -95,7 +99,7 @@ class AgentTools:
 
     async def _search(self, state: AgentState, search) -> list[NodeWithScore]:
         queries = [state.current_query, *state.sub_queries]
-        kwargs = self._pool_kwargs(state)
+        kwargs = {**self._pool_kwargs(state), "embed": self._embed_for(state)}
         results = await asyncio.gather(*(search(q, list(state.document_ids), **kwargs) for q in queries))
 
         merged: dict[str, NodeWithScore] = {}
@@ -138,7 +142,7 @@ class AgentTools:
             return await self.hybrid_search(state)
 
         nodes, depth = await self.hierarchical_searcher.search(
-            state.current_query, state.document_ids
+            state.current_query, state.document_ids, embed=self._embed_for(state)
         )
         state.retrieval_depth = depth
 
@@ -160,6 +164,7 @@ class AgentTools:
             state.current_query,
             state.document_ids,
             top_k=self.raptor_pool_for(state),
+            embed=self._embed_for(state),
         )
         state.retrieval_depth = depth
 

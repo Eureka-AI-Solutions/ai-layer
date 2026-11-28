@@ -80,12 +80,12 @@ class RecordingSearcher:
         self.delay = delay
         self.calls: list[tuple] = []
 
-    async def fast_search(self, question, document_ids, top_k=None):
+    async def fast_search(self, question, document_ids, top_k=None, embed=None):
         self.calls.append(("fast_search", question, top_k))
         await asyncio.sleep(self.delay)
         return list(self.nodes)
 
-    async def hybrid_search(self, question, document_ids, top_k=None):
+    async def hybrid_search(self, question, document_ids, top_k=None, embed=None):
         self.calls.append(("hybrid_search", question, top_k))
         await asyncio.sleep(self.delay)
         return list(self.nodes)

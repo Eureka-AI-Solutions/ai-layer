@@ -28,6 +28,7 @@ def _sub_state(state: AgentState, question: str) -> AgentState:
         question=question,
         document_ids=list(state.document_ids),
         settings=state.settings,
+        embeddings=state.embeddings,
         retrieval_focus=state.retrieval_focus,
         answer_style=state.answer_style,
         force_strategy=state.force_strategy,

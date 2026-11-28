@@ -40,6 +40,7 @@ class HierarchicalSearcher:
         section_top_k: int = 8,
         max_drill_sections: int = 3,
         max_drill_chunks: int = 50,
+        embed=None,
     ) -> tuple[list[NodeWithScore], str]:
         """
         Returns (nodes, depth) where depth is one of:
@@ -47,7 +48,7 @@ class HierarchicalSearcher:
           "chunks"   - drilled down to full text chunks
           ""         - no hierarchy data found (caller should fall back)
         """
-        q_vector = await self.embed_model.aget_text_embedding(question)
+        q_vector = await embed(question) if embed else await self.embed_model.aget_text_embedding(question)
 
         # == Step 1: document-level summaries ===================
         doc_response = await self.qdrant.query_points(
