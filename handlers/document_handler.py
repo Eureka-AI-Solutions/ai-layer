@@ -30,6 +30,8 @@ from models.routing_keys import RoutingKeys
 from services.ingestion.structure_parser import MarkdownStructureParser
 from services.ingestion.hierarchy_builder import HierarchyBuilder, DOC_HIERARCHY_COLLECTION
 from services.retrieval.raptor_searcher import DOC_RAPTOR_COLLECTION
+from services.retrieval import sparse_index
+from services.retrieval.searcher import SCROLL_PAGE
 
 
 class DocumentHandler(BaseHandler):
@@ -60,7 +62,8 @@ class DocumentHandler(BaseHandler):
         if not self.qdrant_sync_client.collection_exists("user_docs"):
             self.qdrant_sync_client.create_collection(
                 collection_name="user_docs",
-                vectors_config=models.VectorParams(size=self.embed_model.dimensions, distance=models.Distance.COSINE)
+                vectors_config=models.VectorParams(size=self.embed_model.dimensions, distance=models.Distance.COSINE),
+                sparse_vectors_config=sparse_index.SPARSE_CONFIG,
             )
 
         if not self.qdrant_sync_client.collection_exists(DOC_HIERARCHY_COLLECTION):
@@ -360,30 +363,41 @@ class DocumentHandler(BaseHandler):
     async def __insert_nodes_if_not_exist(self, document: LlamaDocument, tag_nodes=None) -> list:
         doc_id = document.metadata["id"]
         # Filter on `id` (ours), not `document_id` (llama-index's per-event ref_doc_id).
-        points, _ = await self.qdrant_client.scroll(
-            collection_name="user_docs",
-            scroll_filter=Filter(
-                must=[FieldCondition(key="id", match=MatchAny(any=[doc_id]))]
-            ),
-            with_payload=True,
-            with_vectors=False,
-            limit=10000,
-        )
+        points = []
+        offset = None
+        while True:
+            page, offset = await self.qdrant_client.scroll(
+                collection_name="user_docs",
+                scroll_filter=Filter(
+                    must=[FieldCondition(key="id", match=MatchAny(any=[doc_id]))]
+                ),
+                with_payload=True,
+                with_vectors=False,
+                limit=SCROLL_PAGE,
+                offset=offset,
+            )
+            points.extend(page)
+            if offset is None:
+                break
 
         if points:
             print(f"[DocumentHandler] {doc_id} already indexed "
                   f"({len(points)} chunks); reusing them")
             # Qdrant stores metadata flattened at the top level of the payload.
             reused = []
+            sparse_items = []
             for p in points:
                 payload = dict(p.payload or {})
                 content = json.loads(payload.pop("_node_content", "{}") or "{}")
+                sparse_items.append((str(p.id), sparse_index.bm25_text(
+                    content.get("text", ""), content.get("metadata") or {})))
                 payload.pop("_node_type", None)
                 reused.append(TextNode(
                     text=content.get("text", ""),
                     metadata={**(content.get("metadata") or {}), **payload},
                     id_=str(p.id),
                 ))
+            await sparse_index.add_vectors(self.qdrant_client, sparse_items)
             return reused
 
 
@@ -396,6 +410,7 @@ class DocumentHandler(BaseHandler):
 
         # Insert into vector store
         await asyncio.to_thread(self.index.insert_nodes, nodes)
+        await sparse_index.upsert_nodes(self.qdrant_client, nodes)
         await self.api_client.update_document_status(doc_id, "processing", 95)
 
         return nodes

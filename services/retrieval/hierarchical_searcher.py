@@ -16,7 +16,7 @@ from qdrant_client.models import Direction, Filter, FieldCondition, MatchValue, 
 from services.agent.prompts import DEPTH_DECISION_PROMPT
 from services.ingestion.hierarchy_builder import DOC_HIERARCHY_COLLECTION
 from services.llm_provider import get_llm
-from services.retrieval.searcher import DocumentSearcher
+from services.retrieval.searcher import DocumentSearcher, SCROLL_PAGE
 
 
 class HierarchicalSearcher:
@@ -121,7 +121,7 @@ class HierarchicalSearcher:
                 with_payload=True,
                 with_vectors=False,
                 offset=offset,
-                limit=100,
+                limit=SCROLL_PAGE,
             )
             points.extend(page)
             if offset is None:
@@ -158,7 +158,7 @@ class HierarchicalSearcher:
                     with_payload=True,
                     offset=offset,
                     with_vectors=False,
-                    limit=100
+                    limit=SCROLL_PAGE,
                 )
                 all_points.extend(points)
 

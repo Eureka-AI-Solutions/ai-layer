@@ -77,3 +77,9 @@ RERANKER_CACHE_DIR = os.getenv(
 HIERARCHY_MODE = os.getenv("HIERARCHY_MODE", "structural")
 # where raptor takes its leaves from: hybrid (bm25 + dense) or dense
 RAPTOR_LEAVES = (os.getenv("RAPTOR_LEAVES") or "hybrid").lower()
+# keyword side of hybrid search: qdrant (persistent sparse index) or memory (rebuilt per query)
+BM25_BACKEND = (os.getenv("BM25_BACKEND") or "qdrant").lower()
+BM25_K1 = float(os.getenv("BM25_K1") or "1.5")
+BM25_B = float(os.getenv("BM25_B") or "0.75")
+# mean chunk length in tokens, stands in for corpus avgdl
+BM25_AVG_LEN = float(os.getenv("BM25_AVG_LEN") or "220")

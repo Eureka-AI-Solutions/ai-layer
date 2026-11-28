@@ -15,8 +15,23 @@ from llama_index.vector_stores.qdrant import QdrantVectorStore
 from qdrant_client import AsyncQdrantClient
 from qdrant_client.models import Filter, FieldCondition, MatchAny
 
+from services.retrieval import sparse_index
+
 
 RRF_K = 60
+SCROLL_PAGE = 2000
+
+
+def _point_to_node(p) -> TextNode:
+    payload = p.payload or {}
+    node_content = payload.get("_node_content", "{}")
+    if isinstance(node_content, str):
+        node_content = json.loads(node_content)
+    return TextNode(
+        text=node_content.get("text", ""),
+        metadata=node_content.get("metadata", {}),
+        id_=str(p.id),
+    )
 
 
 def rrf_fuse(dense: list[NodeWithScore], sparse: list[NodeWithScore], limit: int) -> list[NodeWithScore]:
@@ -66,6 +81,24 @@ class DocumentSearcher:
     ) -> list[NodeWithScore]:
         """dense and bm25 candidates fused by rrf, each node keeps its dense rank"""
         pool = top_k or _cfg.VECTOR_CANDIDATES
+        if _cfg.BM25_BACKEND == "qdrant":
+            return await self._hybrid_qdrant(question, document_ids, pool)
+        return await self._hybrid_memory(question, document_ids, pool)
+
+    async def _hybrid_qdrant(self, question: str, document_ids: list[str], pool: int) -> list[NodeWithScore]:
+        vector_retriever = VectorIndexRetriever(
+            index=self.index,
+            similarity_top_k=pool,
+            filters=self._make_filters(document_ids),
+        )
+        dense, hits = await asyncio.gather(
+            vector_retriever.aretrieve(question),
+            sparse_index.search(self.qdrant_client, question, document_ids, pool),
+        )
+        sparse = [NodeWithScore(node=_point_to_node(p), score=p.score) for p in hits]
+        return rrf_fuse(dense, sparse, pool)
+
+    async def _hybrid_memory(self, question: str, document_ids: list[str], pool: int) -> list[NodeWithScore]:
         all_nodes = await self.fetch_all_nodes(document_ids)
 
         vector_retriever = VectorIndexRetriever(
@@ -85,32 +118,26 @@ class DocumentSearcher:
         return rrf_fuse(dense, sparse, pool)
 
     async def fetch_all_nodes(self, document_ids: list[str]) -> list:
-        points, _ = await self.qdrant_client.scroll(
-            collection_name="user_docs",
-            scroll_filter=Filter(
-                should=[
-                    FieldCondition(key="id", match=MatchAny(any=document_ids))
-                ]
-            ),
-            with_payload=True,
-            with_vectors=False,
-            limit=10000,
-        )
+        points = []
+        offset = None
+        while True:
+            page, offset = await self.qdrant_client.scroll(
+                collection_name="user_docs",
+                scroll_filter=Filter(
+                    should=[
+                        FieldCondition(key="id", match=MatchAny(any=document_ids))
+                    ]
+                ),
+                with_payload=True,
+                with_vectors=False,
+                limit=SCROLL_PAGE,
+                offset=offset,
+            )
+            points.extend(page)
+            if offset is None:
+                break
 
-        nodes = []
-        for p in points:
-            payload = p.payload or {}
-            node_content = payload.get("_node_content", "{}")
-            if isinstance(node_content, str):
-                node_content = json.loads(node_content)
-
-            nodes.append(TextNode(
-                text=node_content.get("text", ""),
-                metadata=node_content.get("metadata", {}),
-                id_=str(p.id),
-            ))
-    
-        return nodes
+        return [_point_to_node(p) for p in points]
 
     async def fetch_chunks_by_ids(self, chunk_ids: list[str]) -> list[NodeWithScore]:
         """Retrieve specific chunks by their Qdrant point IDs."""
@@ -122,19 +149,7 @@ class DocumentSearcher:
             with_payload=True,
             with_vectors=False,
         )
-        nodes = []
-        for p in points:
-            payload = p.payload or {}
-            node_content = payload.get("_node_content", "{}")
-            if isinstance(node_content, str):
-                node_content = json.loads(node_content)
-            node = TextNode(
-                text=node_content.get("text", ""),
-                metadata=node_content.get("metadata", {}),
-                id_=str(p.id),
-            )
-            nodes.append(NodeWithScore(node=node, score=1.0))
-        return nodes
+        return [NodeWithScore(node=_point_to_node(p), score=1.0) for p in points]
 
     def _make_filters(self, document_ids: list[str]) -> MetadataFilters:
         return MetadataFilters(

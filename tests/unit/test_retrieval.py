@@ -110,6 +110,7 @@ class FakeBM25:
 
 
 def _searcher(monkeypatch, build_thread: list):
+    monkeypatch.setattr(searcher_module._cfg, "BM25_BACKEND", "memory")
     s = DocumentSearcher(double(None), double(None), double(None))
 
     async def fetch_all_nodes(_ids):
